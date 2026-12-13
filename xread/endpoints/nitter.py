@@ -1,0 +1,456 @@
+"""Nitter leg: direct X search via public Nitter instances.
+
+Nitter renders X's guest search index as plain HTML, so this leg can
+answer keyword and user queries with real posts, real authors and engagement
+counts, with no login and no API key.  The other search legs are web-index
+legs that rely on what a search engine has cached.
+
+Known weaknesses (read before trusting a result):
+
+* Public Nitter instances come and go, and many of them sit behind an
+  Anubis or Cloudflare challenge.  The pool is therefore refreshed from
+  status.d420.de and every host is admitted by a two-stage probe, so a
+  dead host costs one probe instead of a full search timeout.
+* X's guest index answers multi-word and operator queries with nothing.
+  The leg therefore searches the distinctive terms separately and scores
+  the merged result locally; only a post that contains every query term
+  is marked `full_match`.
+* The instance list is a rotating set of community infrastructure.  Any
+  host in it may be hostile; the leg never sends cookies and never posts.
+
+Read-only by construction: GET requests only, no authentication, no
+cookie jar beyond what the server hands out for the challenge page.
+"""
+from __future__ import annotations
+
+import os
+import time
+import urllib.parse
+from typing import List, Optional, Tuple
+
+from .. import diag, util
+from ..model import Post
+from ..parsers_search import (
+    classify_nitter_page,
+    decompose_terms,
+    nitter_cursor,
+    parse_nitter_search,
+    parse_nitter_users,
+    term_coverage,
+)
+from ..transport import TransportError
+from .base import Ctx, EndpointError, record_parse
+
+NAME = "nitter"
+CAPABILITY = "search"
+NEEDS_TOR = False
+
+# Candidate hosts.  These flip month to month and every one of them may
+# already be gone or bot-walled; the probe decides, not this list.
+BUILTIN_HOSTS: Tuple[str, ...] = (
+    "nitter.mie.foundation",
+    "nitter.netbub.com",
+    "nitter.privacyredirect.com",
+    "nitter.catsarch.com",
+    "nitter.r4fo.com",
+    "nitter.tiekoetter.is",
+    "nitter.click",
+    "nitter.ip6arpa.uk",
+    "nitter.femboy.delivery",
+    "nuku.trabun.org",
+    "nitter.kareem.one",
+    "nitter.pp.ua",
+)
+
+D420_URL = "https://status.d420.de/api/v1/instances"
+POOL_TTL = 1800          # seconds a probe result stays trustworthy
+PROBE_QUERY = "bitcoin"  # the probe query must return parseable posts
+MAX_PAGES = 3            # pages per query, bounded
+MAX_USABLE_HOSTS = 2     # instances kept from the probe round
+MAX_PROBE_HOSTS = 8      # hosts probed before giving up on the pool
+
+
+def _store(ctx: Ctx):
+    return ctx.store or ctx.transport.store
+
+
+def _pinned_hosts() -> List[str]:
+    """Hosts pinned by the operator through XREAD_NITTER_HOSTS."""
+    raw = os.environ.get("XREAD_NITTER_HOSTS", "")
+    hosts = []
+    for item in raw.split(","):
+        host = item.strip().lower().strip(".")
+        if host and " " not in host and "/" not in host:
+            hosts.append(host)
+    return hosts
+
+
+def _d420_hosts(ctx: Ctx) -> List[str]:
+    """Live instance candidates from the community status board.
+
+    Only hosts that report points or recent pings are admitted; the rest
+    of the list is known-dead instances.  Any failure here is silent: the
+    built-in pool still works without it.
+    """
+    try:
+        resp = ctx.transport.get(D420_URL, endpoint=NAME, timeout=ctx.slice(8),
+                                 retries=1, cache_ttl=POOL_TTL, same_host_only=True)
+        if not resp.ok:
+            return []
+        data = resp.json()
+    except (TransportError, ValueError, AttributeError):
+        return []
+    rows = data.get("hosts") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+    out: List[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        host = str(row.get("domain") or "").strip().lower().strip(".")
+        if not host or "/" in host or " " in host:
+            continue
+        points = row.get("points")
+        pings = row.get("recent_pings")
+        points_ok = isinstance(points, (int, float)) and points > 0
+        pings_ok = bool(pings) if not isinstance(pings, (int, float)) else pings > 0
+        if points_ok or pings_ok:
+            out.append(host)
+    return out
+
+
+def _candidate_hosts(ctx: Ctx) -> List[str]:
+    """Candidate instances: fresh community list first, built-in list last."""
+    pinned = _pinned_hosts()
+    if pinned:
+        return pinned
+    store = _store(ctx)
+    key = util.stable_key("nitter", "candidates")
+    cached = store.cache_get(key)
+    if isinstance(cached, list) and cached:
+        return [str(h) for h in cached]
+    hosts = _d420_hosts(ctx)
+    for host in BUILTIN_HOSTS:
+        if host not in hosts:
+            hosts.append(host)
+    store.cache_put(key, hosts, POOL_TTL)
+    return hosts
+
+
+def _ep(host: str) -> str:
+    """Circuit-breaker identity for one instance.
+
+    The breaker counts failures per endpoint name.  A Nitter pool is many
+    independent hosts behind one leg: without a per-host identity, three or
+    four dead instances in a row open the breaker and park the working
+    instances further down the list too.
+    """
+    return f"{NAME}@{host}"
+
+
+def _probe_uncached(ctx: Ctx, host: str) -> str:
+    """Two-stage admission probe: no bot wall, and a real search parses.
+
+    Stage one asks for the front page and looks for challenge markers.
+    Stage two runs a fixed query and requires that the answer contains
+    posts; an instance that answers "no items found" for everything is
+    not admitted, because it cannot contribute to a search.
+    """
+    try:
+        resp = ctx.transport.get(f"https://{host}/", endpoint=_ep(host),
+                                 timeout=ctx.slice(6), retries=0, same_host_only=True)
+    except TransportError:
+        return "transport"
+    if not resp.ok:
+        return "bot-wall" if resp.status in (401, 403, 429) else f"http-{resp.status}"
+    state = classify_nitter_page(resp.status, resp.text())
+    if state != "ok":
+        return state
+
+    url = f"https://{host}/search?" + urllib.parse.urlencode({"f": "tweets", "q": PROBE_QUERY})
+    try:
+        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(8),
+                                 retries=0, same_host_only=True)
+    except TransportError:
+        return "transport"
+    if not resp.ok:
+        return "bot-wall" if resp.status in (401, 403, 429) else f"http-{resp.status}"
+    html = resp.text()
+    state = classify_nitter_page(resp.status, html)
+    if state == "bot-wall":
+        return "bot-wall"
+    if parse_nitter_search(html, NAME):
+        return "ok"
+    return "parse-miss"
+
+
+def _probe_host(ctx: Ctx, host: str) -> str:
+    """Cached admission probe (30 minutes)."""
+    store = _store(ctx)
+    key = util.stable_key("nitter", "probe", host)
+    cached = store.cache_get(key)
+    if isinstance(cached, str) and cached:
+        return cached
+    state = _probe_uncached(ctx, host)
+    store.cache_put(key, state, POOL_TTL)
+    return state
+
+
+def _probe_host_timed(ctx: Ctx, host: str) -> Tuple[str, str, float]:
+    """Probe one host and report how long it took.
+
+    Latency breaks ties when several instances answer: a fast instance is
+    less likely to be one that is about to time out mid-page.
+    """
+    started = time.time()
+    try:
+        state = _probe_host(ctx, host)
+    except Exception:  # noqa: BLE001 - a probe must never raise into the pool
+        state = "transport"
+    return host, state, (time.time() - started) * 1000.0
+
+
+def _search_page(ctx: Ctx, host: str, query: str,
+                  cursor: Optional[str] = None) -> Tuple[List[Post], str, Optional[str]]:
+    """One search page: (posts, state, next cursor)."""
+    params = {"f": "tweets", "q": query}
+    if cursor:
+        params["cursor"] = cursor
+    url = f"https://{host}/search?" + urllib.parse.urlencode(params)
+    try:
+        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(15), retries=1,
+                                 same_host_only=True)
+    except TransportError as exc:
+        return [], exc.kind or diag.NETWORK, None
+    html = resp.text()
+    state = classify_nitter_page(resp.status, html)
+    if state != "ok":
+        return [], state, None
+    posts = parse_nitter_search(html, NAME)
+    if not posts:
+        return [], state, None
+    return posts, "ok", nitter_cursor(html)
+
+
+def _search_host(ctx: Ctx, host: str, query: str, count: int) -> Tuple[List[Post], str]:
+    """Search one instance for the whole query, paging while there is time."""
+    posts: List[Post] = []
+    cursor: Optional[str] = None
+    state = "empty"
+    for _ in range(MAX_PAGES):
+        if ctx.expired():
+            break
+        page, state, cursor = _search_page(ctx, host, query, cursor)
+        posts.extend(page)
+        if state != "ok" or not cursor or len(posts) >= count:
+            break
+    return posts, state
+
+
+def _search_decomposed(ctx: Ctx, host: str, terms: List[str],
+                       count: int) -> Tuple[List[Post], str]:
+    """Search the distinctive terms one by one and rank the merged result.
+
+    X's guest index returns nothing for a multi-word query, but a single
+    word works.  The merged set is scored by term coverage, so the post
+    that contains every query word ends up first.
+    """
+    collected: dict = {}
+    state = "empty"
+    for term in terms[:2]:
+        cursor: Optional[str] = None
+        for _ in range(2):
+            if ctx.expired():
+                break
+            page, state, cursor = _search_page(ctx, host, term, cursor)
+            for post in page:
+                collected.setdefault(post.id, post)
+            if state != "ok" or not cursor:
+                break
+    if not collected:
+        return [], state
+    ranked = sorted(collected.values(),
+                    key=lambda p: -term_coverage(p.text or "", terms))
+    return ranked[:count], "ok"
+
+
+def _mark_matches(posts: List[Post], terms: List[str]) -> List[Post]:
+    """Sort by term coverage and flag the posts that contain every term."""
+    ranked = sorted(posts, key=lambda p: -term_coverage(p.text or "", terms))
+    for post in ranked:
+        if terms and term_coverage(post.text or "", terms) >= 1.0:
+            post.sources["full_match"] = "1"
+    return ranked
+
+
+def _select_usable_hosts(ctx: Ctx) -> Tuple[List[str], str]:
+    """Probe the candidate pool concurrently and return (usable_hosts, last_state)."""
+    candidates = _candidate_hosts(ctx)
+    if not candidates:
+        raise EndpointError(diag.NOT_FOUND, "no Nitter instance candidates", None, NAME)
+
+    deadline = time.time() + min(30.0, ctx.slice(30.0))
+    last_state = "no candidate probed"
+
+    # Probe the whole pool concurrently.  Probing the first N sequentially is
+    # what makes this leg look dead: the pool is assembled from a live health
+    # feed whose entries are often stale, so a handful of dead hosts at the
+    # front can starve a working instance further down the list.
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = candidates[:MAX_PROBE_HOSTS]
+    probed: List[Tuple[str, str, float]] = []
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(pool)))) as executor:
+        futures = {executor.submit(_probe_host_timed, ctx, host): host for host in pool}
+        for future in futures:
+            if time.time() > deadline:
+                break
+            try:
+                probed.append(future.result())
+            except Exception:  # noqa: BLE001 - one bad host must not kill the leg
+                continue
+
+    usable = [host for host, state, _ in sorted(
+        ((h, s, ms) for h, s, ms in probed if s == "ok"), key=lambda r: r[2]
+    )][:MAX_USABLE_HOSTS]
+    for host, state, _ in probed:
+        if state != "ok":
+            last_state = state
+            break
+
+    if not usable:
+        if ctx.expired():
+            raise EndpointError(diag.BUDGET, "time budget spent probing Nitter instances",
+                                None, NAME)
+        raise EndpointError(diag.BLOCKED, f"no usable Nitter instance ({last_state})",
+                            None, NAME)
+    return usable, last_state
+
+
+def search(ctx: Ctx, query: str, count: int) -> List[Post]:
+    """Search X through a public Nitter instance.
+
+    Returns at most `count` posts.  Raises EndpointError when no instance
+    could be used at all; an instance that answers "nothing found" for
+    the query is a legitimate empty result and returns an empty list.
+    """
+    if not ctx.enabled(NAME):
+        raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
+    terms = decompose_terms(query)
+    usable, last_state = _select_usable_hosts(ctx)
+
+    posts: List[Post] = []
+    state = last_state
+    for host in usable:
+        if ctx.expired():
+            break
+        found, state = _search_host(ctx, host, query, count)
+        if found:
+            posts = found
+            break
+        if state == "bot-wall":
+            continue
+        if len(terms) >= 2:
+            found, state = _search_decomposed(ctx, host, terms, count)
+            if found:
+                posts = found
+                break
+
+    posts = _mark_matches(posts, terms)[:max(count, 0)]
+    record_parse(ctx, NAME, bool(posts))
+    if not posts and state not in ("empty", "ok"):
+        raise EndpointError(diag.BLOCKED if state == "bot-wall" else diag.NETWORK,
+                            f"Nitter search failed ({state})", None, NAME)
+    return posts
+
+
+def _search_users_page(ctx: Ctx, host: str, query: str,
+                       cursor: Optional[str] = None) -> Tuple[List[dict], str, Optional[str]]:
+    """One Nitter user search page (`f=users`): (users, state, next_cursor)."""
+    params = {"f": "users", "q": query}
+    if cursor:
+        params["cursor"] = cursor
+    url = f"https://{host}/search?" + urllib.parse.urlencode(params)
+    try:
+        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(15), retries=1,
+                                 same_host_only=True)
+    except TransportError as exc:
+        partial = getattr(exc, "partial", b"") or b""
+        if partial:
+            salvaged = parse_nitter_users(partial.decode("utf-8", "replace"))
+            if salvaged:
+                return salvaged, "ok", None
+        return [], exc.kind or diag.NETWORK, None
+    html = resp.text()
+    state = classify_nitter_page(resp.status, html)
+    if state != "ok":
+        return [], state, None
+    users = parse_nitter_users(html)
+    if not users:
+        return [], state, None
+    return users, "ok", nitter_cursor(html)
+
+
+def search_users(ctx: Ctx, query: str, count: int = 20) -> Tuple[List[dict], Optional[str]]:
+    """Search X accounts through a public Nitter instance (`f=users`).
+
+    Returns (users, next_cursor).  Raises EndpointError when no instance
+    answers; an explicit "no items found" response returns ([], None).
+    """
+    if not ctx.enabled(NAME):
+        raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
+    usable, last_state = _select_usable_hosts(ctx)
+
+    users: List[dict] = []
+    seen = set()
+    next_cursor: Optional[str] = None
+    state = last_state
+    for host in usable:
+        if ctx.expired():
+            break
+        cursor: Optional[str] = None
+        for _ in range(MAX_PAGES):
+            if ctx.expired() or len(users) >= count:
+                break
+            page, state, cursor = _search_users_page(ctx, host, query, cursor)
+            for u in page:
+                key = (u.get("screen_name") or "").lower()
+                if key and key not in seen:
+                    seen.add(key)
+                    users.append(u)
+            next_cursor = cursor
+            if state != "ok" or not cursor:
+                break
+        if users or state == "empty":
+            break
+        if state == "bot-wall":
+            continue
+
+    record_parse(ctx, NAME, bool(users))
+    if not users and state not in ("empty", "ok"):
+        raise EndpointError(diag.BLOCKED if state == "bot-wall" else diag.NETWORK,
+                            f"Nitter user search failed ({state})", None, NAME)
+    return users[:max(count, 0)], next_cursor
+
+
+def probe(ctx: Ctx) -> dict:
+    """Lightweight liveness check: one GET against the first candidates."""
+    hosts = _pinned_hosts() or list(BUILTIN_HOSTS)
+    detail = "no Nitter instance reachable"
+    for host in hosts[:3]:
+        if ctx.expired():
+            break
+        try:
+            resp = ctx.transport.get(f"https://{host}/", endpoint=_ep(host),
+                                     timeout=ctx.slice(5), retries=0, same_host_only=True)
+        except TransportError as exc:
+            detail = f"{host}: {exc.kind}"
+            continue
+        if not resp.ok:
+            detail = f"{host}: HTTP {resp.status}"
+            continue
+        state = classify_nitter_page(resp.status, resp.text())
+        if state == "ok":
+            return {"ok": True, "detail": f"{host} reachable"}
+        detail = f"{host}: {state}"
+    return {"ok": False, "detail": detail}

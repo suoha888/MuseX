@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "xread": {
+      "command": "python3",
+      "args": ["-m", "xread.mcp"],
+      "cwd": "/absolute/path/to/xread"
+    }
+  }
+}
