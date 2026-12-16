@@ -10,7 +10,8 @@ Request budget is bounded: two requests in the good case, five in the worst.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+import threading
+from typing import List, Optional, Set, Tuple
 
 from . import diag, util
 from .endpoints import fxembed, fxtwitter, oembed, page, syndication, vxtwitter
@@ -26,6 +27,12 @@ FALLBACK = (fxtwitter, vxtwitter, oembed)
 ALL_SOURCES = PRIMARY + FALLBACK
 COMPLETENESS_FLOOR = 0.5
 PRIMARY_MERGE_GRACE_S = 0.5
+
+# Tracks slow primary fetches still completing in background daemon threads so
+# an immediate follow-up read hits the already-cached primary in ~1ms instead
+# of firing a duplicate request and blocking another PRIMARY_MERGE_GRACE_S.
+_IN_FLIGHT_LOCK = threading.Lock()
+_IN_FLIGHT_PRIMARY: Set[Tuple[int, str, str]] = set()
 
 
 class ReadError(Exception):
@@ -73,14 +80,31 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
         return None
 
     enabled_primary = [s for s in PRIMARY if ctx.enabled(s.NAME)]
-    if len(enabled_primary) > 1 and (merge or fast):
+    store_key = id(ctx.store)
+    with _IN_FLIGHT_LOCK:
+        ready_primary = [
+            s for s in enabled_primary
+            if (store_key, s.NAME, post_id) not in _IN_FLIGHT_PRIMARY
+        ]
+    run_primary = ready_primary if ready_primary else enabled_primary
+
+    def try_primary(source) -> Optional[Post]:
+        key = (store_key, source.NAME, post_id)
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT_PRIMARY.add(key)
+        try:
+            return try_source(source)
+        finally:
+            with _IN_FLIGHT_LOCK:
+                _IN_FLIGHT_PRIMARY.discard(key)
+
+    if len(run_primary) > 1 and (merge or fast):
         import queue
-        import threading
         import time
 
-        q = util.start_daemon_tasks([lambda s=s: try_source(s) for s in enabled_primary])
-        ordered: List[Optional[Post]] = [None] * len(enabled_primary)
-        remaining_count = len(enabled_primary)
+        q = util.start_daemon_tasks([lambda s=s: try_primary(s) for s in run_primary])
+        ordered: List[Optional[Post]] = [None] * len(run_primary)
+        remaining_count = len(run_primary)
         first_ok_at: Optional[float] = None
         prefetch_started = False
         while remaining_count > 0:
@@ -108,7 +132,7 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
                         args=(ctx, cand.id, cand.author or handle),
                         daemon=True,
                     ).start()
-        for source, candidate in zip(enabled_primary, ordered):
+        for source, candidate in zip(run_primary, ordered):
             if candidate is None:
                 continue
             if post is None:
@@ -116,8 +140,8 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
             else:
                 post.merge(candidate, source.NAME)
     else:
-        for source in enabled_primary:
-            candidate = try_source(source)
+        for source in run_primary:
+            candidate = try_primary(source)
             if candidate is None:
                 continue
             if post is None:
