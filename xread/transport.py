@@ -24,7 +24,7 @@ from .store import Store, default_store
 
 MAX_BODY = 5_000_000
 MAX_REDIRECTS = 5
-MAX_IDLE_PER_HOST = 4
+MAX_IDLE_PER_HOST = 8
 DEFAULT_TIMEOUT = 15.0
 
 _TLS_CTX = None

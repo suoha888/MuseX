@@ -275,36 +275,38 @@ def _mark_matches(posts: List[Post], terms: List[str]) -> List[Post]:
 
 
 def _probe_batch(ctx: Ctx, pool: List[str], deadline: float) -> Tuple[List[str], str]:
-    """Probe `pool` concurrently and return as soon as a healthy host answers."""
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout, as_completed
+    """Probe `pool` on daemon threads and return as soon as a healthy host answers."""
+    import queue
 
     if not pool:
         return [], "no candidate probed"
 
     probed_ok: List[Tuple[str, float]] = []
     last_state = "no candidate probed"
-    executor = ThreadPoolExecutor(max_workers=max(1, min(8, len(pool))))
-    futures = [executor.submit(_probe_host_timed, ctx, host) for host in pool]
-    try:
-        remaining = max(0.1, deadline - time.time())
-        for future in as_completed(futures, timeout=remaining):
-            try:
-                host, state, ms = future.result()
-            except Exception:  # noqa: BLE001 - one bad host must not kill the leg
-                continue
-            if state == "ok":
-                probed_ok.append((host, ms))
-                # Stop waiting for slow/dead hosts once a fast healthy host answers.
-                if len(probed_ok) >= 1:
-                    break
-            elif last_state == "no candidate probed":
-                last_state = state
-    except FutTimeout:
-        if last_state == "no candidate probed":
-            last_state = "timeout"
-    finally:
-        # Never block on slow hanging/redirecting hosts during shutdown.
-        executor.shutdown(wait=False)
+    q = util.start_daemon_tasks([lambda h=host: _probe_host_timed(ctx, h) for host in pool])
+    remaining = len(pool)
+    while remaining > 0:
+        timeout = deadline - time.time()
+        if timeout <= 0:
+            if last_state == "no candidate probed":
+                last_state = "timeout"
+            break
+        try:
+            _idx, val, exc = q.get(timeout=timeout)
+        except queue.Empty:
+            if last_state == "no candidate probed":
+                last_state = "timeout"
+            break
+        remaining -= 1
+        if exc is not None or val is None:
+            continue
+        host, state, ms = val
+        if state == "ok":
+            probed_ok.append((host, ms))
+            if len(probed_ok) >= 1:
+                break
+        elif last_state == "no candidate probed":
+            last_state = state
 
     usable = [h for h, _ in sorted(probed_ok, key=lambda r: r[1])][:MAX_USABLE_HOSTS]
     return usable, last_state

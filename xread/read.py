@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import List, Optional, Tuple
 
-from . import diag
+from . import diag, util
 from .endpoints import fxembed, fxtwitter, oembed, page, syndication, vxtwitter
 from .endpoints.base import Ctx, EndpointError
 from .model import Post
@@ -25,7 +25,7 @@ FALLBACK = (fxtwitter, vxtwitter, oembed)
 
 ALL_SOURCES = PRIMARY + FALLBACK
 COMPLETENESS_FLOOR = 0.5
-PRIMARY_MERGE_GRACE_S = 1.5
+PRIMARY_MERGE_GRACE_S = 0.5
 
 
 class ReadError(Exception):
@@ -43,8 +43,16 @@ def _note_failure(d: diag.Diag, source: str, exc: EndpointError):
 
 
 def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
-               merge: bool = True, d: Optional[diag.Diag] = None) -> Post:
+               merge: bool = True, fast: bool = False,
+               prefetch_page: bool = False,
+               d: Optional[diag.Diag] = None) -> Post:
     """Fetch one post, unioning fields from complementary sources.
+
+    When ``fast=True``, primary sources are raced concurrently and the first
+    usable post is returned immediately without waiting for the slower source.
+    When ``prefetch_page=True`` and the first responder flags ``is_article``
+    or ``is_note``, the status page HTML is fetched in parallel with the merge
+    window so ``complete_post`` hits the cache immediately.
 
     Raises ReadError carrying a full envelope when no source produced a post.
     """
@@ -65,34 +73,41 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
         return None
 
     enabled_primary = [s for s in PRIMARY if ctx.enabled(s.NAME)]
-    if merge and len(enabled_primary) > 1:
-        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+    if len(enabled_primary) > 1 and (merge or fast):
+        import queue
+        import threading
         import time
 
-        pool = ThreadPoolExecutor(max_workers=len(enabled_primary))
-        fut_to_idx = {pool.submit(try_source, s): i for i, s in enumerate(enabled_primary)}
+        q = util.start_daemon_tasks([lambda s=s: try_source(s) for s in enabled_primary])
         ordered: List[Optional[Post]] = [None] * len(enabled_primary)
-        pending = set(fut_to_idx.keys())
+        remaining_count = len(enabled_primary)
         first_ok_at: Optional[float] = None
-        try:
-            while pending:
-                if first_ok_at is not None:
-                    rem = (first_ok_at + PRIMARY_MERGE_GRACE_S) - time.time()
-                    if rem <= 0:
-                        break
-                    done, pending = wait(pending, timeout=rem, return_when=FIRST_COMPLETED)
-                else:
-                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                if not done:
+        prefetch_started = False
+        while remaining_count > 0:
+            if first_ok_at is not None:
+                if fast:
                     break
-                for fut in done:
-                    idx = fut_to_idx[fut]
-                    cand = fut.result()
-                    ordered[idx] = cand
-                    if cand is not None and first_ok_at is None:
-                        first_ok_at = time.time()
-        finally:
-            pool.shutdown(wait=False)
+                rem = (first_ok_at + PRIMARY_MERGE_GRACE_S) - time.time()
+                if rem <= 0:
+                    break
+                try:
+                    idx, cand, _exc = q.get(timeout=rem)
+                except queue.Empty:
+                    break
+            else:
+                idx, cand, _exc = q.get()
+            remaining_count -= 1
+            ordered[idx] = cand
+            if cand is not None:
+                if first_ok_at is None:
+                    first_ok_at = time.time()
+                if prefetch_page and not prefetch_started and (cand.is_article or cand.is_note):
+                    prefetch_started = True
+                    threading.Thread(
+                        target=page.fetch_html,
+                        args=(ctx, cand.id, cand.author or handle),
+                        daemon=True,
+                    ).start()
         for source, candidate in zip(enabled_primary, ordered):
             if candidate is None:
                 continue
@@ -112,7 +127,8 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
             if not merge:
                 break
 
-    if post is None or post.completeness() < COMPLETENESS_FLOOR:
+    need_fallback = post is None or (not fast and post.completeness() < COMPLETENESS_FLOOR)
+    if need_fallback:
         for source in FALLBACK:
             candidate = try_source(source)
             if candidate is None:
@@ -202,8 +218,8 @@ def complete_post(ctx: Ctx, post: Post, *, want_article: bool = True,
     return post
 
 
-def fetch_many(ctx: Ctx, ids: List[str], concurrency: int = 6,
-               deadline: Optional[float] = None) -> Tuple[List[Post], List[str], bool]:
+def fetch_many(ctx: Ctx, ids: List[str], concurrency: int = 8,
+               deadline: Optional[float] = None, *, fast: bool = False) -> Tuple[List[Post], List[str], bool]:
     """Fetch several posts concurrently, honouring a shared deadline.
 
     Returns (posts, failed_ids, hit_deadline).  Failures are reported as ids
@@ -215,7 +231,7 @@ def fetch_many(ctx: Ctx, ids: List[str], concurrency: int = 6,
 
     from . import ratelimit
 
-    limiter = ratelimit.bucket_for("cdn.syndication.twimg.com", rate=6.0, burst=4.0)
+    limiter = ratelimit.bucket_for("cdn.syndication.twimg.com", rate=15.0, burst=10.0)
     posts: List[Post] = []
     failed: List[str] = []
     timed_out = False
@@ -228,7 +244,7 @@ def fetch_many(ctx: Ctx, ids: List[str], concurrency: int = 6,
         if not limiter.acquire(budget=3.0):
             return None, pid
         try:
-            return fetch_post(ctx, pid), None
+            return fetch_post(ctx, pid, merge=not fast, fast=fast), None
         except ReadError:
             return None, pid
         except Exception:  # noqa: BLE001

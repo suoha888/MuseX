@@ -64,26 +64,37 @@ def profile(ctx, handle, *, fast: bool = False) -> Dict[str, Any]:
     ``user`` is the normalised profile dict (screen name, name, bio,
     follower counts, join date, ...).
     """
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     handle = _clean_handle(handle)
     user = None
     status = None
     saw_rate_limit = False
     max_rounds = 1 if fast else 2
+
+    def _try_path(path: str):
+        resp = _get(ctx, path, cache_ttl=600, retries=0)
+        return resp.status, parsers.from_fx_profile(_json(resp))
+
     for round_no in range(max_rounds):
-        for path in (f"{FX2}/profile/{handle}", f"https://api.fxtwitter.com/{handle}"):
-            try:
-                resp = _get(ctx, path, cache_ttl=600, retries=0)
-            except EndpointError as exc:
-                status = exc.status
-                if exc.kind == diag.RATE_LIMITED:
-                    saw_rate_limit = True
+        paths = (f"{FX2}/profile/{handle}", f"https://api.fxtwitter.com/{handle}")
+        q = util.start_daemon_tasks([lambda p=p: _try_path(p) for p in paths])
+        for _ in range(len(paths)):
+            _idx, val, exc = q.get()
+            if exc is not None:
+                if isinstance(exc, EndpointError):
+                    status = exc.status
+                    if exc.kind == diag.RATE_LIMITED:
+                        saw_rate_limit = True
+                        continue
+                    if exc.kind != diag.NOT_FOUND:
+                        raise exc
                     continue
-                if exc.kind != diag.NOT_FOUND:
-                    raise
-                continue
-            status = resp.status
-            user = parsers.from_fx_profile(_json(resp))
-            if user:
+                raise exc
+            st, cand = val
+            status = st
+            if cand:
+                user = cand
                 break
         if not user and not ctx.expired():
             # /2/profile/{handle} occasionally answers 404 for live accounts

@@ -94,29 +94,49 @@ def build_thread(ctx: Ctx, start_id: str, handle: Optional[str] = None, *,
     d = result.envelope
     deadline = time.time() + budget_s
 
-    start = fetch_post(ctx, start_id, handle, d=d)
+    # ---- fire start post, FxEmbed conversation, and status page concurrently at t=0
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _seed_conv():
+        if not ctx.enabled(fxembed.NAME) or time.time() > deadline:
+            return None
+        try:
+            return fxembed.conversation(ctx, start_id, count=20)
+        except EndpointError:
+            return None
+
+    def _prefetch_start_page():
+        if not ctx.enabled(page.NAME) or time.time() > deadline:
+            return None
+        try:
+            return page.fetch_html(ctx, start_id, handle)
+        except EndpointError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=3) as boot:
+        f_start = boot.submit(fetch_post, ctx, start_id, handle, d=d)
+        f_conv = boot.submit(_seed_conv)
+        f_page = boot.submit(_prefetch_start_page) if handle else None
+        start = f_start.result()
+        conv = f_conv.result()
+        start_html = f_page.result() if f_page is not None else None
+
     chain: List[Post] = [start]
     seen: Set[str] = {start.id}
     seeded_by_id: Dict[str, Post] = {start.id: start}
     seeded_replies: List[Post] = []
 
-    # ---- fast seed from FxEmbed conversation (1 request -> thread + replies)
-    if ctx.enabled(fxembed.NAME) and time.time() <= deadline:
-        try:
-            conv = fxembed.conversation(ctx, start.id, count=20)
-        except EndpointError:
-            conv = None
-        if isinstance(conv, dict):
-            for p in ([conv.get("root")] if conv.get("root") else []) + list(conv.get("thread") or []):
-                if p is None or not p.id:
-                    continue
-                if p.id in seeded_by_id:
-                    seeded_by_id[p.id].merge(p, fxembed.NAME)
-                else:
-                    seeded_by_id[p.id] = p
-            for p in conv.get("replies") or []:
-                if p is not None and p.id and p.id not in seeded_by_id:
-                    seeded_replies.append(p)
+    if isinstance(conv, dict):
+        for p in ([conv.get("root")] if conv.get("root") else []) + list(conv.get("thread") or []):
+            if p is None or not p.id:
+                continue
+            if p.id in seeded_by_id:
+                seeded_by_id[p.id].merge(p, fxembed.NAME)
+            else:
+                seeded_by_id[p.id] = p
+        for p in conv.get("replies") or []:
+            if p is not None and p.id and p.id not in seeded_by_id:
+                seeded_replies.append(p)
 
     # ---- walk up the reply parents to the root -------------------------
     current = start
@@ -195,11 +215,12 @@ def build_thread(ctx: Ctx, start_id: str, handle: Optional[str] = None, *,
             result.partial = True
             result.notes.append("time budget reached during the down-walk")
             break
-        candidates = [
-            i for i in page.fetch_candidates(ctx, newest.id, newest.author,
-                                             min_id=newest.id, limit=MAX_CANDIDATES_PER_HOP)
-            if i not in seen
-        ]
+        if newest.id == start.id and start_html is not None:
+            raw_cands = parsers.candidate_ids(start_html, min_id=newest.id, limit=MAX_CANDIDATES_PER_HOP)
+        else:
+            raw_cands = page.fetch_candidates(ctx, newest.id, newest.author,
+                                              min_id=newest.id, limit=MAX_CANDIDATES_PER_HOP)
+        candidates = [i for i in raw_cands if i not in seen]
         if not candidates:
             break
         posts, failed, timed_out = fetch_many(ctx, candidates, concurrency, deadline)
@@ -233,12 +254,15 @@ def build_thread(ctx: Ctx, start_id: str, handle: Optional[str] = None, *,
 
     # ---- harvest other people's replies from the start post's page -----
     if replies and time.time() <= deadline:
-        try:
-            html = page.fetch_html(ctx, start.id, start.author)
-            ids = parsers.candidate_ids(html, limit=MAX_CANDIDATES_PER_HOP)
-        except EndpointError as exc:
-            d.note(f"reply harvest unavailable: {exc.detail or exc.kind}")
-            ids = []
+        if start_html is not None:
+            ids = parsers.candidate_ids(start_html, limit=MAX_CANDIDATES_PER_HOP)
+        else:
+            try:
+                html = page.fetch_html(ctx, start.id, start.author)
+                ids = parsers.candidate_ids(html, limit=MAX_CANDIDATES_PER_HOP)
+            except EndpointError as exc:
+                d.note(f"reply harvest unavailable: {exc.detail or exc.kind}")
+                ids = []
         fresh = [i for i in ids if i not in seen]
         if fresh:
             posts, failed, timed_out = fetch_many(ctx, fresh, concurrency, deadline)
@@ -340,25 +364,26 @@ def build_replies(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
         cursor = page_data["cursor"]
         if not cursor or not new:
             break
-        time.sleep(0.4)
+        time.sleep(0.15)
 
-    # supplement from the page's conversation ids
-    known = {p.id for p in collected} | {post_id}
-    try:
-        html = page.fetch_html(ctx, post_id, handle or (root.author if root else None))
-        ids = [i for i in parsers.candidate_ids(html, limit=60) if i not in known]
-    except EndpointError as exc:
-        d.note(f"page-derived replies unavailable: {exc.detail or exc.kind}")
-        ids = []
-    if ids and time.time() <= deadline:
-        posts, failed, timed_out = fetch_many(ctx, ids[: max(0, count - len(collected))],
-                                              concurrency, deadline)
-        if timed_out:
-            partial = True
-        collected.extend(posts)
-        if failed:
-            d.note(f"{len(failed)} conversation ids could not be verified")
-            partial = True
+    # supplement from the page's conversation ids only when still below requested count
+    if len(collected) < count and time.time() <= deadline:
+        known = {p.id for p in collected} | {post_id}
+        try:
+            html = page.fetch_html(ctx, post_id, handle or (root.author if root else None))
+            ids = [i for i in parsers.candidate_ids(html, limit=60) if i not in known]
+        except EndpointError as exc:
+            d.note(f"page-derived replies unavailable: {exc.detail or exc.kind}")
+            ids = []
+        if ids and time.time() <= deadline:
+            posts, failed, timed_out = fetch_many(ctx, ids[: max(0, count - len(collected))],
+                                                  concurrency, deadline, fast=True)
+            if timed_out:
+                partial = True
+            collected.extend(posts)
+            if failed:
+                d.note(f"{len(failed)} conversation ids could not be verified")
+                partial = True
 
     collected = merge_posts(collected)
     collected.sort(key=lambda p: int(p.id))

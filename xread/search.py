@@ -51,10 +51,10 @@ SORT_PROFILES = {
 
 FRESHNESS_TAU_HOURS = 48.0
 DEFAULT_LEG_BUDGET = 12.0
-ENRICH_BUDGET_S = 8.0
+ENRICH_BUDGET_S = 6.0
 SEARCH_CACHE_TTL = 60
-FAST_GRACE_AFTER_HIT_S = 2.5
-MAX_WAIT_WITH_HITS_S = 6.0
+FAST_GRACE_AFTER_HIT_S = 1.2
+MAX_WAIT_WITH_HITS_S = 3.5
 
 
 @dataclass
@@ -242,56 +242,49 @@ def _run_leg(ctx: Ctx, leg, query: str, count: int, budget_s: float) -> LegResul
 def run_legs(ctx: Ctx, query: str, count: int, *, legs: Sequence = LEGS,
              leg_budget: float = DEFAULT_LEG_BUDGET,
              concurrency: int = 7) -> List[LegResult]:
-    """Dispatch every enabled leg concurrently, without letting one straggler stall the search."""
-    from concurrent.futures import FIRST_COMPLETED, wait
+    """Dispatch every enabled leg on daemon threads, without straggler or atexit hangs."""
+    import queue
 
     if not legs:
         return []
     started = time.time()
-    workers = max(1, min(concurrency, len(legs)))
-    executor = ThreadPoolExecutor(max_workers=workers)
-    future_to_idx = {
-        executor.submit(_run_leg, ctx, leg, query, count, leg_budget): idx
-        for idx, leg in enumerate(legs)
-    }
+    q = util.start_daemon_tasks([
+        lambda leg=leg: _run_leg(ctx, leg, query, count, leg_budget)
+        for leg in legs
+    ])
     results: List[Optional[LegResult]] = [None] * len(legs)
-    pending = set(future_to_idx.keys())
+    remaining = len(legs)
     first_hit_at: Optional[float] = None
     total_posts = 0
     hard_deadline = started + max(1.0, min(leg_budget, ctx.remaining() or leg_budget))
 
-    try:
-        while pending:
-            now = time.time()
-            if first_hit_at is not None:
-                soft_limit = min(
-                    hard_deadline,
-                    started + min(leg_budget, MAX_WAIT_WITH_HITS_S),
-                    first_hit_at + FAST_GRACE_AFTER_HIT_S if total_posts >= count else hard_deadline,
-                )
-            else:
-                soft_limit = hard_deadline
-            timeout = soft_limit - now
-            if timeout <= 0:
-                break
-            done, pending = wait(pending, timeout=timeout, return_when=FIRST_COMPLETED)
-            if not done:
-                break
-            for fut in done:
-                idx = future_to_idx[fut]
-                try:
-                    lr = fut.result()
-                except Exception as exc:  # noqa: BLE001
-                    lr = LegResult(name=legs[idx].NAME, kind=diag.FAILED,
-                                   detail=f"{type(exc).__name__}: {exc}",
-                                   latency_ms=int((time.time() - started) * 1000))
-                results[idx] = lr
-                if lr.posts:
-                    total_posts += len(lr.posts)
-                    if first_hit_at is None:
-                        first_hit_at = time.time()
-    finally:
-        executor.shutdown(wait=False)
+    while remaining > 0:
+        now = time.time()
+        if first_hit_at is not None:
+            soft_limit = min(
+                hard_deadline,
+                started + min(leg_budget, MAX_WAIT_WITH_HITS_S),
+                first_hit_at + FAST_GRACE_AFTER_HIT_S if total_posts >= count else hard_deadline,
+            )
+        else:
+            soft_limit = hard_deadline
+        timeout = soft_limit - now
+        if timeout <= 0:
+            break
+        try:
+            idx, lr, exc = q.get(timeout=timeout)
+        except queue.Empty:
+            break
+        remaining -= 1
+        if exc is not None:
+            lr = LegResult(name=legs[idx].NAME, kind=diag.FAILED,
+                           detail=f"{type(exc).__name__}: {exc}",
+                           latency_ms=int((time.time() - started) * 1000))
+        results[idx] = lr
+        if lr is not None and lr.posts:
+            total_posts += len(lr.posts)
+            if first_hit_at is None:
+                first_hit_at = time.time()
 
     elapsed_ms = int((time.time() - started) * 1000)
     for idx, res in enumerate(results):
@@ -361,7 +354,7 @@ def _enrich_candidates(ctx: Ctx, leg_results: Sequence[LegResult], limit: int) -
     if not need:
         return {}
     deadline = time.time() + min(ENRICH_BUDGET_S, ctx.remaining() or ENRICH_BUDGET_S)
-    fetched, _failed, _timed_out = fetch_many(ctx, need, concurrency=6, deadline=deadline)
+    fetched, _failed, _timed_out = fetch_many(ctx, need, concurrency=8, deadline=deadline, fast=True)
     return {p.id: p for p in fetched}
 
 

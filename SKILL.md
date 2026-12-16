@@ -37,7 +37,7 @@ DuckDuckGo and Startpage to be challenged.
 ```bash
 # Replace `xread` below with `~/.minimax/skills/xread/bin/xread` (from any directory)
 # or `python3 -m xread` (from the xread repo root).
-xread read <链接或id>                  # full post (Article / note reconstructed)
+xread read <链接或id> [--fast]         # full post (Article / note reconstructed; --fast = first responder)
 xread thread <链接或id>                # the author's self-reply thread + start path
 xread replies <链接或id> --count 50    # reply section (real paging; count is a floor)
 xread timeline <handle> --count 20     # recent posts, salvage + coverage
@@ -48,7 +48,7 @@ xread hot weibo --to-search 2          # …and search X for the top titles
 xread watch <词...>                    # keyword velocity (needs repeated runs)
 xread profile <handle>
 xread followers <handle> / following <handle> / search-users "<词>"
-xread batch urls.txt                   # many posts
+xread batch urls.txt [--fast]          # many posts in parallel
 xread media <链接或id> --out DIR       # download images / video posters
 xread grok "<问题>" --posts 5          # Grok about X + the posts it cites
 xread status                           # channel health matrix

@@ -16,18 +16,23 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 
-from . import __version__, article, diag, graph, grok, media, read, safety, search, util
-from .endpoints import (base as ep_base, ddg, exa, fxembed, fxtwitter, hot,
-                        nitter, oembed, page, profile, searxng, startpage,
-                        syndication, tavily, trends, vxtwitter, you)
+from . import __version__, diag, safety, util
 from .endpoints.base import Ctx, EndpointError
 from .model import Post
-from .store import Store, default_store
+from .store import default_store
 from .transport import Budget, Transport
 
-ALL_ENDPOINTS = (syndication, fxembed, fxtwitter, vxtwitter, oembed, page,
-                 nitter, searxng, ddg, startpage, tavily, you, exa,
-                 trends, hot, profile, grok, media)
+
+def all_endpoints():
+    """Import every endpoint module lazily (used only by `status`)."""
+    from . import grok, media
+    from .endpoints import (ddg, exa, fxembed, fxtwitter, hot, nitter, oembed,
+                            page, profile, searxng, startpage, syndication,
+                            tavily, trends, vxtwitter, you)
+
+    return (syndication, fxembed, fxtwitter, vxtwitter, oembed, page,
+            nitter, searxng, ddg, startpage, tavily, you, exa,
+            trends, hot, profile, grok, media)
 
 # Long-form free text: wrapped in an untrusted envelope.
 WRAP_FIELDS = ("text", "description", "bio", "context", "answer")
@@ -196,6 +201,8 @@ def render_notes(notes: List[str]) -> str:
 
 
 def cmd_read(args) -> int:
+    from . import read
+
     handle, post_id = util.parse_ref(args.ref)
     if not post_id:
         return fail(diag.failure("read", diag.NOT_FOUND, f"could not parse a post id from {args.ref!r}",
@@ -203,8 +210,10 @@ def cmd_read(args) -> int:
                                  ["pass an x.com status URL or a numeric post id"]), args)
     ctx = build_ctx(args)
     d = diag.Diag(endpoint="read")
+    fast = bool(getattr(args, "fast", False))
     try:
-        post = read.fetch_post(ctx, post_id, handle, d=d)
+        post = read.fetch_post(ctx, post_id, handle, merge=not fast, fast=fast,
+                               prefetch_page=not args.no_complete, d=d)
     except read.ReadError as exc:
         return fail(exc.envelope, args)
     if not args.no_complete:
@@ -224,6 +233,8 @@ def cmd_read(args) -> int:
 
 
 def cmd_thread(args) -> int:
+    from . import graph, read
+
     handle, post_id = util.parse_ref(args.ref)
     if not post_id:
         return fail(diag.failure("thread", diag.NOT_FOUND, f"could not parse a post id from {args.ref!r}",
@@ -265,6 +276,8 @@ def cmd_thread(args) -> int:
 
 
 def cmd_replies(args) -> int:
+    from . import graph
+
     handle, post_id = util.parse_ref(args.ref)
     if not post_id:
         return fail(diag.failure("replies", diag.NOT_FOUND, f"could not parse a post id from {args.ref!r}",
@@ -290,6 +303,8 @@ def cmd_replies(args) -> int:
 
 
 def cmd_timeline(args) -> int:
+    from .endpoints import profile
+
     ctx = build_ctx(args)
     handle = util.clean_handle(args.handle)
     if not handle:
@@ -318,6 +333,8 @@ def cmd_timeline(args) -> int:
 
 
 def cmd_search(args) -> int:
+    from . import search
+
     ctx = build_ctx(args)
     legs = [l for l in search.LEGS if l.NAME not in (args.no_leg or [])]
     result = search.search(ctx, args.query, args.count, legs=legs,
@@ -342,6 +359,8 @@ def cmd_search(args) -> int:
 
 
 def cmd_trends(args) -> int:
+    from .endpoints import trends
+
     ctx = build_ctx(args)
     try:
         result = trends.trends(ctx, args.region, args.count)
@@ -368,6 +387,9 @@ def cmd_trends(args) -> int:
 
 
 def cmd_hot(args) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+    from .endpoints import hot
+
     ctx = build_ctx(args)
     try:
         result = hot.hot(ctx, args.platform, args.count)
@@ -376,17 +398,25 @@ def cmd_hot(args) -> int:
 
     bridged = []
     if args.to_search:
-        # The hot list gives words; the point is to see what X says about them.
-        # The bridge is why this flag exists: one command from "what is
-        # trending" to "what are people posting about it".
-        for row in result.get("items", [])[: max(1, min(args.to_search, 5))]:
-            title = (row.get("title") or "").strip()
-            if not title:
-                continue
+        from . import search
+
+        titles = [
+            (row.get("title") or "").strip()
+            for row in result.get("items", [])[: max(1, min(args.to_search, 5))]
+        ]
+        titles = [t for t in titles if t]
+
+        def _bridge(title: str):
             found = search.search(ctx, title, args.count,
                                   leg_budget=min(args.leg_budget, 20.0))
-            bridged.append({"title": title, "posts": found["posts"],
-                            "legs": found["legs"], "coverage": found["coverage"]})
+            return {"title": title, "posts": found["posts"],
+                    "legs": found["legs"], "coverage": found["coverage"]}
+
+        if len(titles) > 1:
+            with ThreadPoolExecutor(max_workers=len(titles)) as pool:
+                bridged = list(pool.map(_bridge, titles))
+        elif titles:
+            bridged = [_bridge(titles[0])]
         result["searches"] = bridged
 
     def renderer(r):
@@ -404,6 +434,8 @@ def cmd_hot(args) -> int:
 
 
 def cmd_profile(args) -> int:
+    from .endpoints import profile
+
     ctx = build_ctx(args)
     try:
         result = profile.profile(ctx, args.handle)
@@ -425,6 +457,8 @@ def cmd_profile(args) -> int:
 
 
 def _people(args, which: str) -> int:
+    from .endpoints import profile
+
     ctx = build_ctx(args)
     fn = profile.followers if which == "followers" else profile.following
     try:
@@ -454,6 +488,8 @@ def cmd_following(args) -> int:
 
 
 def cmd_search_users(args) -> int:
+    from .endpoints import profile
+
     ctx = build_ctx(args)
     try:
         result = profile.search_users(ctx, args.query, args.count)
@@ -482,6 +518,9 @@ def cmd_search_users(args) -> int:
 
 
 def cmd_batch(args) -> int:
+    from concurrent.futures import ThreadPoolExecutor
+    from . import read
+
     try:
         with open(args.file, encoding="utf-8") as fh:
             refs = [ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")]
@@ -490,20 +529,32 @@ def cmd_batch(args) -> int:
                                  ["the file is missing or unreadable"],
                                  ["pass a file with one status URL or id per line"]), args)
     ctx = build_ctx(args)
-    out = []
-    failures = []
-    for ref in refs[: args.limit]:
+    fast = bool(getattr(args, "fast", False))
+    selected = refs[: args.limit]
+
+    def _one(ref: str):
         handle, post_id = util.parse_ref(ref)
         if not post_id:
-            failures.append({"ref": ref, "error": "not a status URL or id"})
-            continue
+            return None, {"ref": ref, "error": "not a status URL or id"}
         try:
-            post = read.fetch_post(ctx, post_id, handle)
+            post = read.fetch_post(ctx, post_id, handle, merge=not fast, fast=fast,
+                                   prefetch_page=not args.no_complete)
             if not args.no_complete:
                 read.complete_post(ctx, post)
-            out.append(post.to_dict())
+            return post.to_dict(), None
         except read.ReadError as exc:
-            failures.append({"ref": ref, "error": exc.envelope.to_dict()})
+            return None, {"ref": ref, "error": exc.envelope.to_dict()}
+
+    out = []
+    failures = []
+    if selected:
+        workers = max(1, min(args.concurrency, len(selected)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for ok_item, err_item in pool.map(_one, selected):
+                if ok_item is not None:
+                    out.append(ok_item)
+                if err_item is not None:
+                    failures.append(err_item)
 
     result = {"posts": out, "failures": failures, "requested": len(refs)}
 
@@ -520,6 +571,8 @@ def cmd_batch(args) -> int:
 
 def cmd_grok(args) -> int:
     """Ask Grok about X, then optionally resolve the posts it cites."""
+    from . import grok
+
     ctx = build_ctx(args)
     d = diag.Diag(endpoint=grok.NAME)
     try:
@@ -556,6 +609,8 @@ def cmd_grok(args) -> int:
 
 
 def cmd_media(args) -> int:
+    from . import media, read
+
     handle, post_id = util.parse_ref(args.ref)
     if not post_id:
         return fail(diag.failure("media", diag.NOT_FOUND,
@@ -617,7 +672,7 @@ def cmd_status(args) -> int:
         return out
 
     with ThreadPoolExecutor(max_workers=10) as pool:
-        rows = list(pool.map(probe, ALL_ENDPOINTS))
+        rows = list(pool.map(probe, all_endpoints()))
 
     from .transport import tor_address, tor_reachable
 
@@ -679,11 +734,23 @@ def cmd_watch(args) -> int:
     implementation — compares Nitter's recall against SearXNG's and calls the
     difference a trend.
     """
+    from concurrent.futures import ThreadPoolExecutor
+    from . import search
+
     ctx = build_ctx(args)
     store = ctx.store
+
+    def _one_word(word: str):
+        return word, search.search(ctx, word, args.count, leg_budget=args.leg_budget)
+
+    if len(args.words) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(args.words))) as pool:
+            fetched = list(pool.map(_one_word, args.words))
+    else:
+        fetched = [_one_word(args.words[0])]
+
     rows = []
-    for word in args.words:
-        result = search.search(ctx, word, args.count, leg_budget=args.leg_budget)
+    for word, result in fetched:
         posts = result["posts"]
         n = len(posts)
         engagement = sum((p.get("likes") or 0) + (p.get("reposts") or 0) for p in posts)
@@ -803,13 +870,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("read", cmd_read, "one post, full detail")
     sp.add_argument("ref")
+    sp.add_argument("--fast", action="store_true",
+                    help="return on the fastest primary source without waiting to merge")
     sp.add_argument("--no-complete", action="store_true",
                     help="skip article/note completion from the public page")
 
     sp = add("thread", cmd_thread, "rebuild the whole author thread")
     sp.add_argument("ref")
-    sp.add_argument("--max-posts", type=int, default=graph.MAX_UP)
-    sp.add_argument("--max-hops", type=int, default=graph.MAX_HOPS)
+    sp.add_argument("--max-posts", type=int, default=500)
+    sp.add_argument("--max-hops", type=int, default=40)
     sp.add_argument("--no-complete", action="store_true")
     sp.add_argument("--no-replies", action="store_true")
 
@@ -828,7 +897,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("search", cmd_search, "fused multi-source search")
     sp.add_argument("query")
     sp.add_argument("--count", type=int, default=20)
-    sp.add_argument("--leg-budget", type=float, default=search.DEFAULT_LEG_BUDGET)
+    sp.add_argument("--leg-budget", type=float, default=12.0)
     sp.add_argument("--sort", choices=("balanced", "top", "latest"), default="balanced",
                     help="ranking profile: balanced (default), top (engagement), latest (recency)")
     sp.add_argument("--enrich", action="store_true",
@@ -844,7 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--count", type=int, default=20)
     sp.add_argument("--to-search", type=int, default=0, metavar="N",
                     help="also search X for the top N hot titles (max 5)")
-    sp.add_argument("--leg-budget", type=float, default=25.0)
+    sp.add_argument("--leg-budget", type=float, default=12.0)
 
     sp = add("profile", cmd_profile, "an account profile")
     sp.add_argument("handle")
@@ -866,11 +935,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("watch", cmd_watch, "keyword velocity against a rolling baseline")
     sp.add_argument("words", nargs="+")
     sp.add_argument("--count", type=int, default=20)
-    sp.add_argument("--leg-budget", type=float, default=search.DEFAULT_LEG_BUDGET)
+    sp.add_argument("--leg-budget", type=float, default=12.0)
 
     sp = add("batch", cmd_batch, "read many posts from a file")
     sp.add_argument("file")
     sp.add_argument("--limit", type=int, default=50)
+    sp.add_argument("--fast", action="store_true",
+                    help="return on the fastest primary source per post")
     sp.add_argument("--no-complete", action="store_true")
 
     sp = add("grok", cmd_grok, "ask Grok about X; optionally fetch the posts it cites")

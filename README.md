@@ -64,7 +64,7 @@ python3 -m xread status
 
 | Capability | Command | Notes |
 |---|---|---|
-| One post | `read <url\|id>` | merges 6 sources; completes `note_tweet` and X Article bodies from the public page |
+| One post | `read <url\|id> [--fast]` | merges 6 sources (or `--fast` for first-responder); completes `note_tweet` and X Article bodies from the public page |
 | Thread | `thread <url\|id>` | walk up to the root, then down the author's self-reply chain; ancestors reported separately |
 | Reply section | `replies <url\|id> --count 50` | real cursor paging + page conversation ids; count is a **floor** |
 | Account timeline | `timeline <handle> --count 20` | truncation detection, salvage, shrinking pages, cross-page de-dup |
@@ -73,7 +73,7 @@ python3 -m xread status
 | Chinese hot lists | `hot [weibo\|zhihu\|bilibili-hot-search\|douyin\|toutiao\|baidu]` | plus `--to-search N`: search X for the top N titles |
 | Keyword velocity | `watch <word...>` | rolling baseline bucketed **per channel signature** |
 | Profile / people | `profile`, `followers`, `following`, `search-users` | `search-users` falls back to Nitter (`f=users`) and exact-handle lookup when FxEmbed returns 503 |
-| Many posts | `batch urls.txt` | |
+| Many posts | `batch urls.txt [--fast]` | concurrent fetch with keep-alive pooling |
 | Media | `media <url\|id> --out DIR` | originals where available (up to 80 MB); poster frames labeled when no video stream URL is returned |
 | **Grok** | `grok "<question>" --posts N` | pluggable: xAI Responses API (`x_search`) **or** your own Grok session — [`docs/GROK.md`](docs/GROK.md) |
 | MCP server | `mcp` (or `python3 -m xread.mcp`) | stdio JSON-RPC, 14 tools |
@@ -124,7 +124,7 @@ separate counters.
 floor`. A reply section is usually `floor`: replies behind a login are
 unreachable, and the number must not be presented as a total.
 
-**Parsers are pure functions with tests.** 116 unit tests, no network, run in CI:
+**Parsers are pure functions with tests.** 120 unit tests, no network, run in CI:
 
 ```bash
 python3 -m unittest discover -s tests -v

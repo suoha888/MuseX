@@ -14,24 +14,33 @@ from __future__ import annotations
 import json
 import sys
 import traceback
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__, safety
-from .cli import build_ctx, wrap_fields
-from .endpoints.base import EndpointError
+from .cli import wrap_fields
+from .endpoints.base import Ctx, EndpointError
 from .model import Post
 from .read import ReadError
-from .transport import Budget
+from .store import default_store
+from .transport import Budget, Transport
 
 PROTOCOL_VERSION = "2024-11-05"
 
+_SHARED_TRANSPORT: Optional[Transport] = None
 
-def _ctx(budget: float = 90.0):
-    """A stand-in for the CLI argparse namespace `build_ctx` expects."""
-    from types import SimpleNamespace
 
-    return build_ctx(SimpleNamespace(json=True, raw=False, budget=budget,
-                                     no_leg=[], no_source=[], concurrency=6))
+def _transport() -> Transport:
+    """Reuse one persistent keep-alive connection pool across MCP tool calls."""
+    global _SHARED_TRANSPORT
+    if _SHARED_TRANSPORT is None:
+        _SHARED_TRANSPORT = Transport(store=default_store(), budget=None)
+    return _SHARED_TRANSPORT
+
+
+def _ctx(budget: float = 90.0) -> Ctx:
+    """Build a per-call Ctx backed by the persistent keep-alive Transport."""
+    tr = _transport()
+    return Ctx(transport=tr, budget=Budget(budget), store=tr.store, disabled=set())
 
 
 def _posts_json(posts) -> List[dict]:
@@ -52,7 +61,8 @@ def tool_read(args: Dict[str, Any]) -> Dict[str, Any]:
     if not post_id:
         raise ValueError("ref is not an X status URL or a post id")
     ctx = _ctx(float(args.get("budget") or 60))
-    post = read_mod.fetch_post(ctx, post_id, handle)
+    fast = bool(args.get("fast"))
+    post = read_mod.fetch_post(ctx, post_id, handle, merge=not fast, fast=fast)
     if not args.get("no_complete"):
         read_mod.complete_post(ctx, post)
     return {"post": post.to_dict()}
@@ -156,7 +166,7 @@ def tool_search_users(args: Dict[str, Any]) -> Dict[str, Any]:
 def tool_status(args: Dict[str, Any]) -> Dict[str, Any]:
     from concurrent.futures import ThreadPoolExecutor
     import time
-    from .cli import ALL_ENDPOINTS
+    from .cli import all_endpoints
     from .transport import tor_address, tor_reachable
 
     ctx = _ctx(float(args.get("budget") or 60))
@@ -181,7 +191,7 @@ def tool_status(args: Dict[str, Any]) -> Dict[str, Any]:
         return out
 
     with ThreadPoolExecutor(max_workers=10) as pool:
-        rows = list(pool.map(probe, ALL_ENDPOINTS))
+        rows = list(pool.map(probe, all_endpoints()))
     addr = tor_address()
     return {
         "version": __version__,
@@ -226,6 +236,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "ref": {"type": "string", "description": "x.com status URL or numeric post id"},
+                "fast": {"type": "boolean", "description": "return on the fastest primary source without waiting to merge"},
                 "no_complete": {"type": "boolean", "description": "skip long-form completion"},
             },
             "required": ["ref"],

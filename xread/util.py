@@ -221,3 +221,27 @@ def env_flag(name, default=True):
     if raw is None or raw == "":
         return default
     return raw.strip().lower() not in ("0", "false", "no", "off")
+
+
+def start_daemon_tasks(callables):
+    """Run callables on daemon threads and return a Queue of `(index, value, exc)`.
+
+    Unlike ``ThreadPoolExecutor.shutdown(wait=False)``, daemon threads never
+    trigger Python's ``atexit`` thread join, so early-exit races return and
+    exit the CLI immediately without waiting for slow straggler sockets.
+    """
+    import queue
+    import threading
+
+    q: "queue.Queue" = queue.Queue()
+
+    def _run(idx, fn):
+        try:
+            q.put((idx, fn(), None))
+        except Exception as exc:  # noqa: BLE001
+            q.put((idx, None, exc))
+
+    for idx, fn in enumerate(callables):
+        t = threading.Thread(target=_run, args=(idx, fn), daemon=True)
+        t.start()
+    return q

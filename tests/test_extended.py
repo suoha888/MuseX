@@ -948,3 +948,77 @@ class TestSpeedAndReliability(unittest.TestCase):
 
         self.assertEqual(ttls[0], ("transport", nitter.FAIL_TTL))
         self.assertEqual(ttls[1], ("ok", nitter.POOL_TTL))
+
+    def test_store_l1_cache_avoids_repeated_sqlite_reads(self):
+        st = _store()
+        st.cache_put("fast_key", {"hello": "world"}, 600)
+        self.assertEqual(st.cache_get("fast_key"), {"hello": "world"})
+        # Even if SQLite query were bypassed, L1 serves it directly
+        orig_exec = st._execute
+        calls = []
+
+        def spy_exec(*a, **kw):
+            calls.append(a[0])
+            return orig_exec(*a, **kw)
+
+        st._execute = spy_exec
+        self.assertEqual(st.cache_get("fast_key"), {"hello": "world"})
+        self.assertEqual(calls, [])
+
+    def test_read_fast_returns_on_first_responder_without_waiting_for_slow_source(self):
+        import time as _time
+        from unittest import mock
+        from xread import read as read_mod
+        from xread.endpoints.base import Ctx
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+
+        class FastSrc:
+            NAME = "fast_src"
+
+            @staticmethod
+            def fetch(_ctx, pid, handle=None):
+                return Post(id=pid, author="jack", text="fast body", likes=10)
+
+        class SlowSrc:
+            NAME = "slow_src"
+
+            @staticmethod
+            def fetch(_ctx, pid, handle=None):
+                _time.sleep(2.0)
+                return Post(id=pid, author="jack", text="slow body", likes=10, views=99)
+
+        with mock.patch.object(read_mod, "PRIMARY", (FastSrc, SlowSrc)):
+            t0 = _time.time()
+            post = read_mod.fetch_post(ctx, "20", "jack", merge=False, fast=True)
+            dt = _time.time() - t0
+        self.assertLess(dt, 0.5)
+        self.assertEqual(post.text, "fast body")
+
+    def test_replies_skips_page_fetch_when_conversation_met_count(self):
+        from unittest import mock
+        from xread import graph
+        from xread.endpoints import fxembed, page
+        from xread.endpoints.base import Ctx
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+        fake_conv = {
+            "root": Post(id="20", author="jack", text="root"),
+            "thread": [],
+            "replies": [Post(id=str(100 + i), author="u", text=f"r{i}") for i in range(5)],
+            "cursor": None,
+            "has_more": False,
+        }
+        with mock.patch.object(fxembed, "conversation", return_value=fake_conv), \
+                mock.patch.object(page, "fetch_html") as m_page:
+            out = graph.build_replies(ctx, "20", "jack", count=5, pages=1)
+        self.assertEqual(out["count"], 5)
+        m_page.assert_not_called()
+
+    def test_mcp_reuses_shared_transport_across_calls(self):
+        c1 = mcp._ctx(30.0)
+        c2 = mcp._ctx(60.0)
+        self.assertIs(c1.transport, c2.transport)
+        self.assertIsNot(c1.budget, c2.budget)

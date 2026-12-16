@@ -40,12 +40,15 @@ CREATE INDEX IF NOT EXISTS cache_expires ON cache(expires_at);
 
 
 class Store:
-    """Cache + health.  Safe to share across threads."""
+    """Cache + health with an in-memory L1 fast cache.  Safe to share across threads."""
+
+    L1_MAX = 2048
 
     def __init__(self, path: Optional[str] = None):
         self.path = path or os.environ.get("XREAD_STATE") or DEFAULT_PATH
         self._lock = threading.RLock()
         self._mem: Dict[str, Any] = {}
+        self._l1: Dict[str, Any] = {}
         self._conn = self._open()
 
     # ------------------------------------------------------------------ setup
@@ -55,6 +58,9 @@ class Store:
             if parent:
                 os.makedirs(parent, exist_ok=True)
             conn = sqlite3.connect(self.path, check_same_thread=False, timeout=5)
+            if self.path != ":memory:":
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(SCHEMA)
             conn.commit()
             return conn
@@ -79,6 +85,15 @@ class Store:
                 return None
 
     # ------------------------------------------------------------------ cache
+    def _l1_put(self, key: str, value: Any, expires_at: int):
+        with self._lock:
+            if len(self._l1) >= self.L1_MAX and key not in self._l1:
+                # Evict oldest inserted key (dict preserves insertion order in 3.7+)
+                oldest = next(iter(self._l1), None)
+                if oldest is not None:
+                    self._l1.pop(oldest, None)
+            self._l1[key] = {"value": value, "expires_at": expires_at}
+
     def cache_get(self, key: str, ttl: Optional[int] = None) -> Optional[Any]:
         if ttl == 0:
             return None
@@ -89,6 +104,12 @@ class Store:
                 self._mem.pop(key, None)
                 return None
             return entry["value"]
+        with self._lock:
+            hit = self._l1.get(key)
+            if hit is not None:
+                if hit["expires_at"] >= now:
+                    return hit["value"]
+                self._l1.pop(key, None)
         rows = self._execute(
             "SELECT value, expires_at FROM cache WHERE key = ?", (key,), fetch=True
         )
@@ -99,28 +120,34 @@ class Store:
             self._execute("DELETE FROM cache WHERE key = ?", (key,))
             return None
         try:
-            return json.loads(value)
+            decoded = json.loads(value)
         except (ValueError, TypeError):
             return None
+        self._l1_put(key, decoded, expires_at)
+        return decoded
 
     def cache_put(self, key: str, value: Any, ttl: int):
         if ttl <= 0:
             return
         now = int(time.time())
+        expires_at = now + ttl
         if self._conn is None:
-            self._mem[key] = {"value": value, "expires_at": now + ttl}
+            self._mem[key] = {"value": value, "expires_at": expires_at}
             return
         try:
             blob = json.dumps(value, ensure_ascii=False)
         except (TypeError, ValueError):
             return
+        self._l1_put(key, value, expires_at)
         self._execute(
             "INSERT OR REPLACE INTO cache(key, value, fetched_at, expires_at) VALUES (?,?,?,?)",
-            (key, blob, now, now + ttl),
+            (key, blob, now, expires_at),
         )
 
     def cache_prune(self, limit: int = 5000):
         now = int(time.time())
+        with self._lock:
+            self._l1.clear()
         if self._conn is None:
             for k in [k for k, v in self._mem.items() if v["expires_at"] < now]:
                 self._mem.pop(k, None)

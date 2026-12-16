@@ -124,39 +124,45 @@ def download(ctx: Ctx, post: Post, outdir: str = DEFAULT_DIR, *,
         }
     os.makedirs(root, exist_ok=True)
 
+    from concurrent.futures import ThreadPoolExecutor
+
     saved: List[Dict[str, Any]] = []
     failed: List[Dict[str, Any]] = []
-    for job in jobs:
+
+    def _one(job):
         path = os.path.join(root, job["filename"])
         # Never let a crafted filename escape the directory.
         if os.path.dirname(os.path.abspath(path)) != root:
-            failed.append({"url": job["url"], "error": "filename escaped the output directory"})
-            continue
+            return None, {"url": job["url"], "error": "filename escaped the output directory"}
         try:
             resp = ctx.transport.get(job["url"], endpoint=NAME, timeout=ctx.slice(30),
                                      retries=1, same_host_only=True, max_bytes=MAX_BYTES)
         except TransportError as exc:
-            failed.append({"url": job["url"], "error": f"{exc.kind}: {exc.detail}"[:200]})
-            continue
+            return None, {"url": job["url"], "error": f"{exc.kind}: {exc.detail}"[:200]}
         if not resp.ok:
-            failed.append({"url": job["url"], "error": f"HTTP {resp.status}"})
-            continue
+            return None, {"url": job["url"], "error": f"HTTP {resp.status}"}
         size = len(resp.body)
         if size > MAX_BYTES:
-            failed.append({"url": job["url"], "error": f"{size} bytes exceeds the {MAX_BYTES} cap"})
-            continue
+            return None, {"url": job["url"], "error": f"{size} bytes exceeds the {MAX_BYTES} cap"}
         if not size:
-            failed.append({"url": job["url"], "error": "empty body"})
-            continue
+            return None, {"url": job["url"], "error": "empty body"}
         with open(path, "wb") as fh:
             fh.write(resp.body)
-        saved.append({
+        return {
             "path": path,
             "bytes": size,
             "kind": job["kind"],
             "url": job["url"],
             "note": job["note"],
-        })
+        }, None
+
+    workers = max(1, min(4, len(jobs)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for ok_row, err_row in pool.map(_one, jobs):
+            if ok_row is not None:
+                saved.append(ok_row)
+            if err_row is not None:
+                failed.append(err_row)
 
     return {
         "post_id": post.id,
