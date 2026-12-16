@@ -12,4 +12,4 @@ caller unwrapped.
 
 __version__ = "1.1.0"
 __all__ = ["safety", "diag", "model", "util", "transport", "store", "read", "graph",
-           "article", "search", "grok", "media", "mcp"]
+           "article", "search", "grok", "media", "mcp", "daemon"]

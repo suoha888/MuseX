@@ -53,11 +53,13 @@ Once installed, a new conversation can use it. Either ask in plain language
 > X 上大家最近在说 Tesla robotaxi 什么？
 > 微博现在什么热搜，顺便去 X 上搜一下第一条
 
-…or call it explicitly and deterministically from **any working directory**:
+…or call it explicitly and deterministically from **any working directory** (recommended: use `bin/xread`, which automatically manages a lightweight local keep-alive/cache worker at `~/.xread/daemon.sock` — zero setup, exits after 10 min idle, falls back to in-process if unavailable):
 
 ```bash
 ~/.minimax/skills/xread/bin/xread read https://x.com/jack/status/20
-# or:
+# or without the auto-daemon:
+XREAD_NO_DAEMON=1 ~/.minimax/skills/xread/bin/xread read https://x.com/jack/status/20
+# or direct module invocation:
 python3 ~/.minimax/skills/xread/xread/__main__.py read https://x.com/jack/status/20
 ```
 

@@ -1022,3 +1022,208 @@ class TestSpeedAndReliability(unittest.TestCase):
         c2 = mcp._ctx(60.0)
         self.assertIs(c1.transport, c2.transport)
         self.assertIsNot(c1.budget, c2.budget)
+
+
+class DaemonTests(unittest.TestCase):
+    """Tests for the zero-config auto-daemon (`xread.daemon`) and `bin/xread`."""
+
+    @staticmethod
+    def _rpc(sock_path: str, payload: dict) -> dict:
+        import json as _json
+        import socket as _socket
+
+        s = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        try:
+            s.settimeout(5.0)
+            s.connect(sock_path)
+            s.sendall((_json.dumps(payload) + "\n").encode("utf-8"))
+            chunks = []
+            while True:
+                c = s.recv(65536)
+                if not c:
+                    break
+                chunks.append(c)
+            return _json.loads(b"".join(chunks).decode("utf-8"))
+        finally:
+            s.close()
+
+    def test_daemon_concurrent_isolation_and_shutdown(self):
+        import socket as _socket
+        import sys as _sys
+        import tempfile
+        import threading
+        import time as _time
+        from xread import daemon
+
+        if not hasattr(_socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX not supported")
+
+        def fake_dispatch(argv):
+            tag = argv[0]
+            _sys.stdout.write(f"OUT:{tag}\n")
+            _time.sleep(0.02)
+            _sys.stderr.write(f"ERR:{tag}\n")
+            return int(argv[1])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = os.path.join(tmp, "d.sock")
+            srv = daemon.DaemonServer(
+                sock_path=sock_path, idle_timeout=5.0, fingerprint="fp1", dispatch=fake_dispatch
+            )
+            self.assertTrue(srv.bind())
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                ping = self._rpc(sock_path, {"action": "ping"})
+                self.assertTrue(ping["ok"])
+                self.assertEqual(ping["fingerprint"], "fp1")
+
+                results = {}
+
+                def worker(i):
+                    results[i] = self._rpc(
+                        sock_path, {"argv": [f"req-{i}", str(i % 3)], "fingerprint": "fp1"}
+                    )
+
+                threads = [threading.Thread(target=worker, args=(i,)) for i in range(6)]
+                for th in threads:
+                    th.start()
+                for th in threads:
+                    th.join(timeout=5.0)
+
+                for i in range(6):
+                    self.assertEqual(results[i]["stdout"], f"OUT:req-{i}\n")
+                    self.assertEqual(results[i]["stderr"], f"ERR:req-{i}\n")
+                    self.assertEqual(results[i]["rc"], i % 3)
+
+                stop = self._rpc(sock_path, {"action": "shutdown"})
+                self.assertTrue(stop["stopping"])
+                t.join(timeout=3.0)
+                self.assertFalse(t.is_alive())
+                self.assertFalse(os.path.exists(sock_path))
+            finally:
+                srv.stop()
+                t.join(timeout=2.0)
+
+    def test_daemon_stale_fingerprint_retires_server(self):
+        import socket as _socket
+        import tempfile
+        import threading
+        from xread import daemon
+
+        if not hasattr(_socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX not supported")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = os.path.join(tmp, "d.sock")
+            srv = daemon.DaemonServer(
+                sock_path=sock_path, idle_timeout=5.0, fingerprint="old-fp", dispatch=lambda a: 0
+            )
+            self.assertTrue(srv.bind())
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                resp = self._rpc(sock_path, {"argv": ["status"], "fingerprint": "new-fp"})
+                self.assertTrue(resp.get("stale"))
+                t.join(timeout=3.0)
+                self.assertFalse(t.is_alive())
+                self.assertFalse(os.path.exists(sock_path))
+            finally:
+                srv.stop()
+                t.join(timeout=2.0)
+
+    def test_daemon_idle_auto_exit(self):
+        import socket as _socket
+        import tempfile
+        import threading
+        from xread import daemon
+
+        if not hasattr(_socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX not supported")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = os.path.join(tmp, "d.sock")
+            srv = daemon.DaemonServer(
+                sock_path=sock_path, idle_timeout=0.15, fingerprint="fp", dispatch=lambda a: 0
+            )
+            self.assertTrue(srv.bind())
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            t.join(timeout=3.0)
+            self.assertFalse(t.is_alive())
+            self.assertFalse(os.path.exists(sock_path))
+
+    def test_bin_xread_auto_spawns_and_normalizes_paths(self):
+        import importlib.machinery
+        import importlib.util
+        import json as _json
+        import socket as _socket
+        import subprocess
+        import sys as _sys
+        import tempfile
+
+        if not hasattr(_socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX not supported")
+
+        root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        launcher = os.path.join(root, "bin", "xread")
+        loader = importlib.machinery.SourceFileLoader("xread_launcher_test", launcher)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        # Path normalization & subcommand detection
+        cmd, idx = mod._find_subcommand(["--json", "--budget", "5", "batch", "urls.txt"])
+        self.assertEqual((cmd, idx), ("batch", 3))
+        norm = mod._normalize_argv(["--json", "batch", "urls.txt"], "batch", 1)
+        self.assertEqual(norm[2], os.path.abspath("urls.txt"))
+
+        norm_media = mod._normalize_argv(["media", "20"], "media", 0)
+        self.assertEqual(norm_media[-2:], ["--out", os.path.abspath("xread-media")])
+
+        self.assertTrue(mod._should_bypass(["mcp"], "mcp"))
+        self.assertTrue(mod._should_bypass(["grok", "hi"], "grok"))
+        self.assertTrue(mod._should_bypass(["read", "--help"], "read"))
+
+        # End-to-end auto-spawn via bin/xread without hitting the network
+        with tempfile.TemporaryDirectory() as tmp:
+            sock_path = os.path.join(tmp, "x.sock")
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": os.environ.get("HOME", tmp),
+                "XREAD_DAEMON_SOCK": sock_path,
+                "XREAD_DAEMON_IDLE": "5",
+            }
+            try:
+                p1 = subprocess.run(
+                    [_sys.executable, launcher, "--json", "read", "not-a-valid-ref"],
+                    env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(p1.returncode, 1)
+                self.assertEqual(_json.loads(p1.stdout)["error"]["kind"], "not_found")
+                self.assertTrue(os.path.exists(sock_path))
+                pid1 = self._rpc(sock_path, {"action": "ping"})["pid"]
+
+                p2 = subprocess.run(
+                    [_sys.executable, launcher, "--json", "read", "not-a-valid-ref"],
+                    env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(p2.returncode, 1)
+                self.assertEqual(_json.loads(p2.stdout)["error"]["kind"], "not_found")
+                pid2 = self._rpc(sock_path, {"action": "ping"})["pid"]
+                self.assertEqual(pid1, pid2)
+
+                # Bypass flag still works identically
+                env_no = dict(env, XREAD_NO_DAEMON="1")
+                p3 = subprocess.run(
+                    [_sys.executable, launcher, "--json", "read", "not-a-valid-ref"],
+                    env=env_no, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(p3.returncode, 1)
+                self.assertEqual(_json.loads(p3.stdout)["error"]["kind"], "not_found")
+            finally:
+                if os.path.exists(sock_path):
+                    try:
+                        self._rpc(sock_path, {"action": "shutdown"})
+                    except OSError:
+                        pass

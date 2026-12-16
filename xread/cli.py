@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 
@@ -47,10 +48,22 @@ NEUTRALIZE_FIELDS = ("name", "title", "article_title", "author_name", "location"
 # ------------------------------------------------------------------ plumbing
 
 
+_SHARED_TRANSPORT: Optional[Transport] = None
+_SHARED_TRANSPORT_LOCK = threading.Lock()
+
+
 def build_ctx(args) -> Ctx:
+    global _SHARED_TRANSPORT
     store = default_store()
-    budget = Budget(getattr(args, "budget", None))
-    transport = Transport(store=store, budget=budget)
+    raw_budget = getattr(args, "budget", None)
+    budget = Budget(raw_budget)
+    if raw_budget is None:
+        with _SHARED_TRANSPORT_LOCK:
+            if _SHARED_TRANSPORT is None or _SHARED_TRANSPORT.store is not store:
+                _SHARED_TRANSPORT = Transport(store=store, budget=None)
+            transport = _SHARED_TRANSPORT
+    else:
+        transport = Transport(store=store, budget=budget)
     disabled = set()
     for name in (getattr(args, "no_leg", None) or []):
         disabled.add(name)

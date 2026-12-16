@@ -16,7 +16,8 @@ python3 -m xread search "AI agents" --count 20
 python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
 ```
 
-Python 3.8+, standard library only. No install step, no daemon, no build.
+Python 3.8+, standard library only. No install step, no manual daemon setup, no build.
+Running via `bin/xread` automatically uses a lightweight local Unix-socket worker (`~/.xread/daemon.sock`) that keeps the L1 RAM cache and TLS keep-alive connections warm across CLI calls and exits cleanly after 10 minutes idle (`XREAD_NO_DAEMON=1` disables it).
 
 **Verified against the live upstream on 2026-12-13** (macOS 26.5, Python 3.9.6,
 no Tor, residential egress). What was proven, what was broken and fixed, and
@@ -124,7 +125,7 @@ separate counters.
 floor`. A reply section is usually `floor`: replies behind a login are
 unreachable, and the number must not be presented as a total.
 
-**Parsers are pure functions with tests.** 120 unit tests, no network, run in CI:
+**Parsers are pure functions with tests.** 124 unit tests, no network, run in CI:
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -144,6 +145,8 @@ python3 -m unittest discover -s tests -v
 | `XREAD_NITTER_HOSTS` | pin the Nitter instance list |
 | `XREAD_SEARXNG_URL` | a local SearXNG (default probe `127.0.0.1:8888`) |
 | `XREAD_EXA` | `=0` disables the Exa leg |
+| `XREAD_NO_DAEMON` | `=1` disables the automatic local keep-alive/cache worker in `bin/xread` |
+| `XREAD_DAEMON_IDLE` | idle timeout in seconds before `xread.daemon` exits automatically (default `600`) |
 
 `python3 -m xread status` shows which legs are actually alive right now.
 

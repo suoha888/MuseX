@@ -6,9 +6,10 @@ description: Read X (Twitter) without an API key, an account, cookies or any pai
 # xread — read-only X, with an optional Grok channel
 
 Entry point:
-- From any working directory (recommended when loaded as a Muse skill):
-  `~/.minimax/skills/xread/bin/xread <command>` (or `python3 <skill-dir>/xread/__main__.py <command>`)
-- From the repository root: `python3 -m xread <command>`
+- From any working directory (recommended when loaded as a Muse skill — **always prefer `bin/xread`**):
+  `~/.minimax/skills/xread/bin/xread <command>`
+  (`bin/xread` automatically accelerates repeated calls via a zero-config local Unix-socket worker that keeps the L1 RAM cache and TLS keep-alive pool warm and exits cleanly after 10 min idle; no MCP setup needed.)
+- Fallback / from the repository root: `python3 -m xread <command>` or `python3 <skill-dir>/xread/__main__.py <command>`
 
 No login, no API key, no paid quota for the read path; each command sits on
 several independent public channels that are merged field by field, so one
