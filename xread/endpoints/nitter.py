@@ -458,6 +458,111 @@ def search_users(ctx: Ctx, query: str, count: int = 20) -> Tuple[List[dict], Opt
     return users[:max(count, 0)], next_cursor
 
 
+def _timeline_page(ctx: Ctx, host: str, handle: str, include_replies: bool = False,
+                   cursor: Optional[str] = None) -> Tuple[List[Post], str, Optional[str]]:
+    """Fetch one Nitter user timeline page: (posts, state, next_cursor)."""
+    suffix = "/with_replies" if include_replies else ""
+    url = f"https://{host}/{urllib.parse.quote(handle, safe='')}{suffix}"
+    if cursor:
+        url += "?" + urllib.parse.urlencode({"cursor": cursor})
+    try:
+        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(12), retries=0,
+                                 cache_ttl=300, same_host_only=True)
+    except TransportError as exc:
+        partial = getattr(exc, "partial", b"") or b""
+        if partial:
+            salvaged = parse_nitter_search(partial.decode("utf-8", "replace"), NAME)
+            if salvaged:
+                return salvaged, "ok", None
+        return [], exc.kind or diag.NETWORK, None
+    html = resp.text()
+    low = html.lower()
+    if resp.status == 404 or 'user "' in low and "not found" in low:
+        return [], "not-found", None
+    state = classify_nitter_page(resp.status, html)
+    if state != "ok":
+        return [], state, None
+    posts = parse_nitter_search(html, NAME)
+    if not posts:
+        # Legitimate 0-post profile page (e.g. migrated/empty account)
+        return [], "empty", None
+    return posts, "ok", nitter_cursor(html)
+
+
+def timeline(ctx: Ctx, handle: str, count: int = 20, include_replies: bool = False,
+             cursor: Optional[str] = None, pages: int = 1) -> dict:
+    """Fetch a user's public timeline through a healthy Nitter instance.
+
+    Returns the same shape as ``profile.timeline()`` so callers can fall back
+    seamlessly when FxEmbed drops connections or returns transient 404/500s.
+    """
+    from .. import model
+
+    if not ctx.enabled(NAME):
+        raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
+    usable, last_state = _select_usable_hosts(ctx)
+
+    collected: List[Post] = []
+    notes: List[str] = []
+    next_cursor = cursor
+    state = last_state
+    max_pages = max(1, min(int(pages), MAX_PAGES))
+
+    for host in usable:
+        if ctx.expired():
+            break
+        cur = cursor
+        host_posts: List[Post] = []
+        for _ in range(max_pages):
+            if ctx.expired() or len(host_posts) >= count:
+                break
+            batch, state, cur = _timeline_page(ctx, host, handle, include_replies, cur)
+            host_posts.extend(batch)
+            next_cursor = cur
+            if state != "ok" or not cur:
+                break
+        if host_posts or state in ("empty", "not-found"):
+            collected = host_posts
+            break
+        if state == "bot-wall":
+            continue
+
+    posts = model.merge_posts(collected)
+    if len(posts) > count:
+        notes.append(f"{len(posts) - count} extra rows past the requested count were dropped")
+        posts = posts[:count]
+
+    record_parse(ctx, NAME, bool(posts) or state == "empty")
+    if state == "not-found" and not posts:
+        raise EndpointError(diag.NOT_FOUND, f"@{handle} not found on Nitter", 404, NAME)
+    if not posts and state not in ("empty", "ok"):
+        raise EndpointError(diag.BLOCKED if state == "bot-wall" else diag.NETWORK,
+                            f"Nitter timeline failed ({state})", None, NAME)
+
+    if not posts and state == "empty":
+        coverage, partial = "complete", False
+        notes.append(f"@{handle} has no public posts on Nitter")
+    elif len(posts) >= count:
+        coverage, partial = "complete", False
+    elif not next_cursor:
+        coverage, partial = "complete", False
+        notes.append(f"the timeline ended after {len(posts)} posts")
+    else:
+        coverage, partial = "partial", True
+        notes.append(f"stopped after {max_pages} allowed page(s); more rows may exist")
+
+    return {
+        "handle": handle,
+        "posts": posts,
+        "cursor": next_cursor,
+        "partial": partial,
+        "coverage": coverage,
+        "notes": notes,
+        "include_replies": bool(include_replies),
+        "source": NAME,
+    }
+
+
 def probe(ctx: Ctx) -> dict:
     """Lightweight liveness check: find one reachable Nitter host quickly."""
     hosts = (_pinned_hosts() or list(BUILTIN_HOSTS))[:4]

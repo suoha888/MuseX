@@ -47,7 +47,7 @@ MAX_COUNT = 200
 MAX_PAGES = 20
 MAX_QUERY = 120
 MAX_USER_PAGES = 3
-MAX_STATUS_ATTEMPTS = 3
+MAX_STATUS_ATTEMPTS = 2
 FX_SEARCH_USERS_503_TTL = 300
 
 _RESULTS_RE = re.compile(r'"results"\s*:\s*\[')
@@ -192,13 +192,26 @@ def timeline(ctx, handle, count=20, include_replies=False, cursor=None,
     page_no = 0
     salvaged_any = False
     stop_reason = "enough"
-    page_size = min(50, max(10, count + 10))
+    # FxEmbed `/2/profile/{h}/statuses` frequently returns transient 404/500 or
+    # cuts the body mid-stream on large accounts when `count` is 25-50; keeping
+    # pages compact (12-20) dramatically lowers disconnects.
+    page_size = min(20, max(10, count)) if include_replies else min(20, max(12, count))
+    fx_err: Optional[EndpointError] = None
 
     while page_no < pages and len(kept_ids) < count:
         page_no += 1
         needed = count - len(kept_ids)
-        size = max(10, min(page_size, needed + 10))
-        batch, next_cursor, salvaged, done = _statuses_page(ctx, handle, size, current, notes)
+        size = max(10, min(page_size, needed + (5 if not include_replies else 0)))
+        try:
+            batch, next_cursor, salvaged, done = _statuses_page(ctx, handle, size, current, notes)
+        except EndpointError as exc:
+            fx_err = exc
+            if rows:
+                # Preserve already-fetched earlier pages instead of failing the command.
+                notes.append(f"page {page_no} failed ({exc.detail or exc.kind}); returning earlier pages")
+                stop_reason = "pages"
+                break
+            break
         rows.extend(batch)
         for p in parsers.from_fx2_list({"results": batch}, "results", NAME):
             if _is_timeline_post(p, handle, include_replies):
@@ -226,6 +239,35 @@ def timeline(ctx, handle, count=20, include_replies=False, cursor=None,
         if dropped:
             notes.append(f"{dropped} reply/context rows dropped (include_replies=False)")
         posts = kept
+
+    # Automatic fallback to Nitter timeline whenever FxEmbed disconnects,
+    # returns transient 404/500, or leaves zero usable posts.
+    if not posts and not cursor and ctx.enabled("nitter") and not ctx.expired():
+        from . import nitter as nitter_ep
+
+        reason = (fx_err.detail or fx_err.kind) if fx_err is not None else "empty result"
+        try:
+            fallback = nitter_ep.timeline(
+                ctx, handle, count=count, include_replies=include_replies,
+                cursor=None, pages=pages,
+            )
+            fallback["notes"] = [
+                f"fxembed timeline unavailable ({reason}); fell back to nitter",
+                *fallback.get("notes", []),
+            ]
+            return fallback
+        except EndpointError as nexc:
+            notes.append(f"nitter timeline fallback failed ({nexc.detail or nexc.kind})")
+            if fx_err is not None:
+                raise EndpointError(
+                    fx_err.kind,
+                    f"fxembed ({fx_err.detail or fx_err.kind}); nitter ({nexc.detail or nexc.kind})",
+                    fx_err.status,
+                    EP_TIMELINE,
+                ) from nexc
+
+    if not posts and fx_err is not None:
+        raise fx_err
 
     if len(posts) > count:
         notes.append(f"{len(posts) - count} extra rows past the requested count were dropped")
@@ -259,7 +301,7 @@ def _statuses_page(ctx: Ctx, handle: str, size: int, cursor: Optional[str],
     for attempt in range(MAX_STATUS_ATTEMPTS):
         url = _statuses_url(handle, attempt_size, cursor)
         try:
-            resp = ctx.transport.get(url, endpoint=EP_TIMELINE, timeout=ctx.slice(15), retries=1,
+            resp = ctx.transport.get(url, endpoint=EP_TIMELINE, timeout=ctx.slice(12), retries=0,
                                      cache_ttl=600, same_host_only=True)
         except TransportError as exc:
             last_error = exc
@@ -280,18 +322,21 @@ def _statuses_page(ctx: Ctx, handle: str, size: int, cursor: Optional[str],
                     )
                     return rows, salvaged_cursor or cursor, True, False
             notes.append(f"page attempt {attempt + 1}: {exc.kind} ({exc.detail})"[:200])
-            attempt_size = max(10, attempt_size // 2)
-            _sleep_backoff(ctx, min(1.0 + attempt, 3.0))
+            if attempt + 1 < MAX_STATUS_ATTEMPTS:
+                attempt_size = 10
+                _sleep_backoff(ctx, 0.35)
             continue
 
         if not resp.ok:
             last_error = TransportError(diag.classify_http(resp.status), f"HTTP {resp.status}",
                                         resp.status)
             notes.append(f"page attempt {attempt + 1}: HTTP {resp.status}"[:200])
-            if resp.status == 404:
+            # FxEmbed returns transient 404/500 on large pages; retry once with
+            # count=10 if we haven't already, otherwise exit quickly to fallback.
+            if attempt_size <= 10 or attempt + 1 >= MAX_STATUS_ATTEMPTS:
                 break
-            attempt_size = max(10, attempt_size // 2)
-            _sleep_backoff(ctx, min(1.0 + attempt, 3.0))
+            attempt_size = 10
+            _sleep_backoff(ctx, 0.35)
             continue
 
         if _content_length_mismatch(resp):

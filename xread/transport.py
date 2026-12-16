@@ -25,6 +25,7 @@ from .store import Store, default_store
 MAX_BODY = 5_000_000
 MAX_REDIRECTS = 5
 MAX_IDLE_PER_HOST = 8
+MAX_IDLE_AGE = 45.0     # discard pooled sockets before upstream idle close (~60s)
 DEFAULT_TIMEOUT = 15.0
 
 _TLS_CTX = None
@@ -312,11 +313,12 @@ class Transport:
         use, so keep-alive still works within a thread.
         """
         key = self._key(scheme, host, port, proxy_kind, circuit_id)
+        now = time.monotonic()
         with self._lock:
             bucket = self._pool.get(key)
             while bucket:
-                conn = bucket.pop()
-                if conn.sock is not None:
+                conn, checked_in_at = bucket.pop()
+                if conn.sock is not None and (now - checked_in_at) <= MAX_IDLE_AGE:
                     return conn, True
                 try:
                     conn.close()
@@ -341,7 +343,7 @@ class Transport:
                 except Exception:
                     pass
                 return
-            bucket.append(conn)
+            bucket.append((conn, time.monotonic()))
 
     def _new_conn(self, scheme, host, port, proxy_kind, circuit_id, timeout):
         use_tls = scheme == "https"
@@ -366,7 +368,8 @@ class Transport:
             buckets = list(self._pool.values())
             self._pool.clear()
         for bucket in buckets:
-            for conn in bucket:
+            for item in bucket:
+                conn = item[0] if isinstance(item, tuple) else item
                 try:
                     conn.close()
                 except Exception:
@@ -395,23 +398,24 @@ class Transport:
         try:
             resp = self._do(conn, method, path, headers, body)
         except (http.client.RemoteDisconnected, http.client.BadStatusLine,
-                ConnectionResetError, BrokenPipeError) as exc:
+                http.client.HTTPException, ConnectionError, ssl.SSLError,
+                socket.timeout, TimeoutError, OSError) as exc:
             self._checkin(key, conn, discard=True)
-            if not reused:
+            if not reused or isinstance(exc, (socket.timeout, TimeoutError, socket.gaierror)):
+                if isinstance(exc, (socket.timeout, TimeoutError)):
+                    raise TransportError(diag.NETWORK, f"timeout after {timeout:.1f}s") from exc
                 raise TransportError(diag.NETWORK, f"{type(exc).__name__}: {exc}") from exc
-            # a pooled connection went stale; one clean retry is not a retry loop
-            conn, _ = self._checkout(scheme, host, port, proxy_kind, circuit_id, timeout)
+            # A pooled keep-alive socket went stale (e.g. upstream idle close /
+            # TLS EOF); retry once on a fresh socket transparently.
+            conn = self._new_conn(scheme, host, port, proxy_kind, circuit_id, timeout)
             try:
                 resp = self._do(conn, method, path, headers, body)
+            except (socket.timeout, TimeoutError) as exc2:
+                self._checkin(key, conn, discard=True)
+                raise TransportError(diag.NETWORK, f"timeout after {timeout:.1f}s") from exc2
             except Exception as exc2:
                 self._checkin(key, conn, discard=True)
                 raise TransportError(diag.NETWORK, f"{type(exc2).__name__}: {exc2}") from exc2
-        except (socket.timeout, TimeoutError) as exc:
-            self._checkin(key, conn, discard=True)
-            raise TransportError(diag.NETWORK, f"timeout after {timeout:.1f}s") from exc
-        except (ssl.SSLError, socket.gaierror, OSError) as exc:
-            self._checkin(key, conn, discard=True)
-            raise TransportError(diag.NETWORK, f"{type(exc).__name__}: {exc}") from exc
         except Exception:
             self._checkin(key, conn, discard=True)
             raise
@@ -450,13 +454,16 @@ class Transport:
             try:
                 chunk = resp.read(65536)
             except (socket.timeout, TimeoutError) as exc:
+                raw_partial = b"".join(chunks)
                 raise TransportError(diag.NETWORK, "body read timed out",
-                                     partial=b"".join(chunks)) from exc
-            except (http.client.IncompleteRead, ConnectionError) as exc:
-                # keep what arrived (including exc.partial from IncompleteRead)
+                                     partial=self._decode_partial(resp, raw_partial)) from exc
+            except (http.client.IncompleteRead, ConnectionError, ssl.SSLError) as exc:
+                # keep what arrived (including exc.partial from IncompleteRead),
+                # streaming-decompressed so downstream JSON salvage can read it.
                 tail = getattr(exc, "partial", b"") or b""
+                raw_partial = b"".join(chunks) + tail
                 raise TransportError(diag.NETWORK, f"incomplete body: {exc}",
-                                     partial=b"".join(chunks) + tail) from exc
+                                     partial=self._decode_partial(resp, raw_partial)) from exc
             if not chunk:
                 break
             total += len(chunk)
@@ -464,6 +471,23 @@ class Transport:
                 raise TransportError(diag.FAILED, f"response exceeded {cap} bytes")
             chunks.append(chunk)
         return b"".join(chunks)
+
+    @staticmethod
+    def _decode_partial(resp, data: bytes) -> bytes:
+        """Best-effort streaming decompression of a truncated body for salvage."""
+        if not data:
+            return b""
+        encoding = (resp.getheader("Content-Encoding") or "").lower()
+        try:
+            if "gzip" in encoding:
+                dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                return dec.decompress(data) + dec.flush()
+            if "deflate" in encoding:
+                dec = zlib.decompressobj()
+                return dec.decompress(data) + dec.flush()
+        except (OSError, zlib.error, EOFError):
+            return data
+        return data
 
     @staticmethod
     def _decode(resp, data: bytes) -> bytes:
@@ -474,7 +498,7 @@ class Transport:
             if "deflate" in encoding:
                 return zlib.decompress(data)
         except (OSError, zlib.error, EOFError):
-            return data
+            return Transport._decode_partial(resp, data)
         return data
 
     # ------------------------------------------------------------ public API

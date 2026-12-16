@@ -1227,3 +1227,102 @@ class DaemonTests(unittest.TestCase):
                         self._rpc(sock_path, {"action": "shutdown"})
                     except OSError:
                         pass
+
+
+class TimelineResilienceTests(unittest.TestCase):
+    """Tests for keep-alive expiry, gzipped partial salvage, and Nitter timeline fallback."""
+
+    def test_transport_decodes_truncated_gzip_partial_for_salvage(self):
+        import gzip
+        from xread.endpoints import profile as profile_ep
+
+        raw_json = (
+            b'{"results":[{"id":"100","text":"first post","author":{"screen_name":"jack"}},'
+            b'{"id":"101","text":"second post","author":{"screen_name":"jack"}},'
+            b'{"id":"102","text":"truncated here'
+        )
+        gz = gzip.compress(raw_json)
+        # Cut off the gzip trailer (simulating mid-stream TCP/TLS disconnect)
+        truncated_gz = gz[:-12]
+
+        class _FakeResp:
+            def getheader(self, name):
+                return "gzip" if name.lower() == "content-encoding" else None
+
+        decoded = transport.Transport._decode_partial(_FakeResp(), truncated_gz)
+        rows, _cur = profile_ep._salvage_results(decoded)
+        self.assertGreaterEqual(len(rows), 2)
+        self.assertEqual(rows[0]["id"], "100")
+        self.assertEqual(rows[1]["id"], "101")
+
+    def test_transport_evicts_expired_idle_pool_connections(self):
+        import time as _time
+        from unittest import mock
+
+        tr = transport.Transport(store=_store())
+        closed = []
+
+        class _FakeConn:
+            sock = object()
+
+            def close(self):
+                closed.append(True)
+
+        key = tr._key("https", "api.fxtwitter.com", 443, None, None)
+        tr._pool[key] = [(_FakeConn(), _time.monotonic() - (transport.MAX_IDLE_AGE + 10.0))]
+
+        fresh = _FakeConn()
+        with mock.patch.object(tr, "_new_conn", return_value=fresh) as m_new:
+            conn, reused = tr._checkout("https", "api.fxtwitter.com", 443, None, None, 5.0)
+        self.assertFalse(reused)
+        self.assertIs(conn, fresh)
+        self.assertTrue(closed)
+        m_new.assert_called_once()
+
+    def test_timeline_falls_back_to_nitter_on_fxembed_disconnect(self):
+        from unittest import mock
+        from xread.endpoints import nitter as nitter_ep, profile as profile_ep
+        from xread.endpoints.base import Ctx, EndpointError
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+        fallback_result = {
+            "handle": "OpenAI",
+            "posts": [Post(id="999", author="OpenAI", text="hello from nitter", likes=42)],
+            "cursor": None,
+            "partial": False,
+            "coverage": "complete",
+            "notes": [],
+            "include_replies": False,
+            "source": "nitter",
+        }
+        with mock.patch.object(profile_ep, "_statuses_page",
+                               side_effect=EndpointError(diag.NETWORK, "incomplete body", None, "profile:timeline")), \
+                mock.patch.object(nitter_ep, "timeline", return_value=fallback_result) as m_nit:
+            out = profile_ep.timeline(ctx, "OpenAI", count=10)
+        self.assertEqual(out["source"], "nitter")
+        self.assertEqual(len(out["posts"]), 1)
+        self.assertEqual(out["posts"][0].id, "999")
+        self.assertTrue(any("fell back to nitter" in n for n in out["notes"]))
+        m_nit.assert_called_once()
+
+    def test_timeline_preserves_page1_posts_when_page2_fails(self):
+        from unittest import mock
+        from xread.endpoints import profile as profile_ep
+        from xread.endpoints.base import Ctx, EndpointError
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+        page1 = (
+            [{"id": "10", "text": "post 1", "author": {"screen_name": "jack"}}],
+            "cursor-2",
+            False,
+            False,
+        )
+        with mock.patch.object(profile_ep, "_statuses_page",
+                               side_effect=[page1, EndpointError(diag.NETWORK, "reset", None, "profile:timeline")]):
+            out = profile_ep.timeline(ctx, "jack", count=10, pages=2)
+        self.assertEqual(len(out["posts"]), 1)
+        self.assertEqual(out["posts"][0].id, "10")
+        self.assertTrue(out["partial"])
+        self.assertTrue(any("returning earlier pages" in n for n in out["notes"]))
