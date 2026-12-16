@@ -346,6 +346,9 @@ class Transport:
     def _new_conn(self, scheme, host, port, proxy_kind, circuit_id, timeout):
         use_tls = scheme == "https"
         dialer = None
+        local = (host or "").lower() in ("127.0.0.1", "localhost", "::1")
+        if proxy_kind is None and not local and env_proxy() is not None:
+            proxy_kind = "env"
         if proxy_kind == "tor":
             tor = tor_address()
             if tor is None:
@@ -510,7 +513,7 @@ class Transport:
                 return r
 
         if self.store.circuit_open(endpoint) and record_health and endpoint:
-            raise TransportError(diag.BUDGET, f"circuit open for {endpoint}; parked after repeated failures")
+            raise TransportError(diag.FAILED, f"circuit open for {endpoint}; parked after repeated failures")
 
         req_headers = {"User-Agent": self.ua, "Accept": "*/*", "Accept-Encoding": "gzip, deflate",
                        "Connection": "keep-alive"}

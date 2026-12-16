@@ -48,12 +48,13 @@ NEEDS_TOR = False
 # Candidate hosts.  These flip month to month and every one of them may
 # already be gone or bot-walled; the probe decides, not this list.
 BUILTIN_HOSTS: Tuple[str, ...] = (
+    "xcopy.uk",
     "nitter.mie.foundation",
+    "nitter.tiekoetter.is",
     "nitter.netbub.com",
     "nitter.privacyredirect.com",
     "nitter.catsarch.com",
     "nitter.r4fo.com",
-    "nitter.tiekoetter.is",
     "nitter.click",
     "nitter.ip6arpa.uk",
     "nitter.femboy.delivery",
@@ -63,11 +64,13 @@ BUILTIN_HOSTS: Tuple[str, ...] = (
 )
 
 D420_URL = "https://status.d420.de/api/v1/instances"
-POOL_TTL = 1800          # seconds a probe result stays trustworthy
+POOL_TTL = 1800          # seconds a healthy probe result stays trusted
+FAIL_TTL = 120           # seconds a failed probe stays cached (avoid 30-min self-poisoning)
 PROBE_QUERY = "bitcoin"  # the probe query must return parseable posts
 MAX_PAGES = 3            # pages per query, bounded
 MAX_USABLE_HOSTS = 2     # instances kept from the probe round
 MAX_PROBE_HOSTS = 8      # hosts probed before giving up on the pool
+PROBE_DEADLINE_S = 6.0   # cap how long probing can stall a search
 
 
 def _store(ctx: Ctx):
@@ -149,27 +152,15 @@ def _ep(host: str) -> str:
 
 
 def _probe_uncached(ctx: Ctx, host: str) -> str:
-    """Two-stage admission probe: no bot wall, and a real search parses.
+    """Single-step admission probe: a real search parses without a bot wall.
 
-    Stage one asks for the front page and looks for challenge markers.
-    Stage two runs a fixed query and requires that the answer contains
-    posts; an instance that answers "no items found" for everything is
-    not admitted, because it cannot contribute to a search.
+    Sending the search directly saves a full TLS+HTTP round trip compared to
+    probing ``/`` first; a bot-walled or empty instance is still rejected
+    before it can be admitted.
     """
-    try:
-        resp = ctx.transport.get(f"https://{host}/", endpoint=_ep(host),
-                                 timeout=ctx.slice(6), retries=0, same_host_only=True)
-    except TransportError:
-        return "transport"
-    if not resp.ok:
-        return "bot-wall" if resp.status in (401, 403, 429) else f"http-{resp.status}"
-    state = classify_nitter_page(resp.status, resp.text())
-    if state != "ok":
-        return state
-
     url = f"https://{host}/search?" + urllib.parse.urlencode({"f": "tweets", "q": PROBE_QUERY})
     try:
-        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(8),
+        resp = ctx.transport.get(url, endpoint=_ep(host), timeout=ctx.slice(5),
                                  retries=0, same_host_only=True)
     except TransportError:
         return "transport"
@@ -185,14 +176,14 @@ def _probe_uncached(ctx: Ctx, host: str) -> str:
 
 
 def _probe_host(ctx: Ctx, host: str) -> str:
-    """Cached admission probe (30 minutes)."""
+    """Cached admission probe (30 min for healthy hosts, 2 min for failures)."""
     store = _store(ctx)
     key = util.stable_key("nitter", "probe", host)
     cached = store.cache_get(key)
     if isinstance(cached, str) and cached:
         return cached
     state = _probe_uncached(ctx, host)
-    store.cache_put(key, state, POOL_TTL)
+    store.cache_put(key, state, POOL_TTL if state == "ok" else FAIL_TTL)
     return state
 
 
@@ -283,48 +274,80 @@ def _mark_matches(posts: List[Post], terms: List[str]) -> List[Post]:
     return ranked
 
 
-def _select_usable_hosts(ctx: Ctx) -> Tuple[List[str], str]:
-    """Probe the candidate pool concurrently and return (usable_hosts, last_state)."""
-    candidates = _candidate_hosts(ctx)
-    if not candidates:
-        raise EndpointError(diag.NOT_FOUND, "no Nitter instance candidates", None, NAME)
+def _probe_batch(ctx: Ctx, pool: List[str], deadline: float) -> Tuple[List[str], str]:
+    """Probe `pool` concurrently and return as soon as a healthy host answers."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout, as_completed
 
-    deadline = time.time() + min(30.0, ctx.slice(30.0))
+    if not pool:
+        return [], "no candidate probed"
+
+    probed_ok: List[Tuple[str, float]] = []
     last_state = "no candidate probed"
-
-    # Probe the whole pool concurrently.  Probing the first N sequentially is
-    # what makes this leg look dead: the pool is assembled from a live health
-    # feed whose entries are often stale, so a handful of dead hosts at the
-    # front can starve a working instance further down the list.
-    from concurrent.futures import ThreadPoolExecutor
-
-    pool = candidates[:MAX_PROBE_HOSTS]
-    probed: List[Tuple[str, str, float]] = []
-    with ThreadPoolExecutor(max_workers=max(1, min(8, len(pool)))) as executor:
-        futures = {executor.submit(_probe_host_timed, ctx, host): host for host in pool}
-        for future in futures:
-            if time.time() > deadline:
-                break
+    executor = ThreadPoolExecutor(max_workers=max(1, min(8, len(pool))))
+    futures = [executor.submit(_probe_host_timed, ctx, host) for host in pool]
+    try:
+        remaining = max(0.1, deadline - time.time())
+        for future in as_completed(futures, timeout=remaining):
             try:
-                probed.append(future.result())
+                host, state, ms = future.result()
             except Exception:  # noqa: BLE001 - one bad host must not kill the leg
                 continue
+            if state == "ok":
+                probed_ok.append((host, ms))
+                # Stop waiting for slow/dead hosts once a fast healthy host answers.
+                if len(probed_ok) >= 1:
+                    break
+            elif last_state == "no candidate probed":
+                last_state = state
+    except FutTimeout:
+        if last_state == "no candidate probed":
+            last_state = "timeout"
+    finally:
+        # Never block on slow hanging/redirecting hosts during shutdown.
+        executor.shutdown(wait=False)
 
-    usable = [host for host, state, _ in sorted(
-        ((h, s, ms) for h, s, ms in probed if s == "ok"), key=lambda r: r[2]
-    )][:MAX_USABLE_HOSTS]
-    for host, state, _ in probed:
-        if state != "ok":
-            last_state = state
-            break
-
-    if not usable:
-        if ctx.expired():
-            raise EndpointError(diag.BUDGET, "time budget spent probing Nitter instances",
-                                None, NAME)
-        raise EndpointError(diag.BLOCKED, f"no usable Nitter instance ({last_state})",
-                            None, NAME)
+    usable = [h for h, _ in sorted(probed_ok, key=lambda r: r[1])][:MAX_USABLE_HOSTS]
     return usable, last_state
+
+
+def _select_usable_hosts(ctx: Ctx) -> Tuple[List[str], str]:
+    """Return fast healthy Nitter hosts without stalling on dead candidates."""
+    pinned = _pinned_hosts()
+    store = _store(ctx)
+    initial = pinned or list(BUILTIN_HOSTS)
+
+    # Fast path: reuse already-verified healthy hosts with 0ms probe latency.
+    cached_ok = []
+    for host in initial:
+        state = store.cache_get(util.stable_key("nitter", "probe", host))
+        if state == "ok":
+            cached_ok.append(host)
+            if len(cached_ok) >= MAX_USABLE_HOSTS:
+                return cached_ok, "ok"
+    if cached_ok:
+        return cached_ok, "ok"
+
+    deadline = time.time() + min(PROBE_DEADLINE_S, ctx.slice(PROBE_DEADLINE_S))
+    usable, last_state = _probe_batch(ctx, initial[:MAX_PROBE_HOSTS], deadline)
+    if usable:
+        return usable, "ok"
+
+    # Only pay the network cost of fetching status.d420.de when builtins had no live host.
+    if not pinned and not ctx.expired():
+        extra = [h for h in _candidate_hosts(ctx) if h not in initial[:MAX_PROBE_HOSTS]]
+        if extra:
+            deadline2 = time.time() + min(PROBE_DEADLINE_S, ctx.slice(PROBE_DEADLINE_S))
+            usable, last_state2 = _probe_batch(ctx, extra[:MAX_PROBE_HOSTS], deadline2)
+            if usable:
+                return usable, "ok"
+            if last_state2 != "no candidate probed":
+                last_state = last_state2
+
+    if ctx.expired():
+        raise EndpointError(diag.BUDGET, "time budget spent probing Nitter instances",
+                            None, NAME)
+    raise EndpointError(diag.BLOCKED, f"no usable Nitter instance ({last_state})",
+                        None, NAME)
 
 
 def search(ctx: Ctx, query: str, count: int) -> List[Post]:
@@ -434,23 +457,10 @@ def search_users(ctx: Ctx, query: str, count: int = 20) -> Tuple[List[dict], Opt
 
 
 def probe(ctx: Ctx) -> dict:
-    """Lightweight liveness check: one GET against the first candidates."""
-    hosts = _pinned_hosts() or list(BUILTIN_HOSTS)
-    detail = "no Nitter instance reachable"
-    for host in hosts[:3]:
-        if ctx.expired():
-            break
-        try:
-            resp = ctx.transport.get(f"https://{host}/", endpoint=_ep(host),
-                                     timeout=ctx.slice(5), retries=0, same_host_only=True)
-        except TransportError as exc:
-            detail = f"{host}: {exc.kind}"
-            continue
-        if not resp.ok:
-            detail = f"{host}: HTTP {resp.status}"
-            continue
-        state = classify_nitter_page(resp.status, resp.text())
-        if state == "ok":
-            return {"ok": True, "detail": f"{host} reachable"}
-        detail = f"{host}: {state}"
-    return {"ok": False, "detail": detail}
+    """Lightweight liveness check: find one reachable Nitter host quickly."""
+    hosts = (_pinned_hosts() or list(BUILTIN_HOSTS))[:4]
+    deadline = time.time() + min(5.0, ctx.slice(5.0))
+    usable, last_state = _probe_batch(ctx, hosts, deadline)
+    if usable:
+        return {"ok": True, "detail": f"{usable[0]} reachable"}
+    return {"ok": False, "detail": f"no Nitter instance reachable ({last_state})"}

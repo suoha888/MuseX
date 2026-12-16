@@ -73,17 +73,25 @@ def _post_form(ctx: Ctx, url: str, fields: List[Tuple[str, str]],
 def search(ctx: Ctx, query: str, count: int) -> List[Post]:
     """Search X through Startpage.
 
-    Returns at most `count` posts.  Raises EndpointError(BLOCKED) when
-    Startpage presents an anti-bot or proof-of-work challenge; xread never
-    attempts to solve or bypass such gates.
+    Returns at most `count` posts.  Without Tor, direct requests receive an
+    anti-bot challenge, so this leg skips immediately unless
+    XREAD_TRY_DIRECT_CHALLENGED=1 is set.  xread never solves or bypasses
+    such gates.
     """
     if not ctx.enabled(NAME):
         raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
+    proxy = egress(ctx, NAME)
+    if proxy != "tor" and not util.env_flag("XREAD_TRY_DIRECT_CHALLENGED", False):
+        raise EndpointError(
+            diag.BLOCKED,
+            "skipped without Tor (direct egress is challenged)",
+            None,
+            NAME,
+        )
     # Startpage honours the `site:` operator; the plain word form does
     # not restrict the domain and returns mostly noise.
     q = "site:x.com " + query
     search_url = BASE + SEARCH_PATH + "?" + urllib.parse.urlencode({"query": q})
-    proxy = egress(ctx, NAME)
     max_attempts = MAX_ATTEMPTS if proxy == "tor" else 1
 
     state = "unreachable"

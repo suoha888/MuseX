@@ -124,7 +124,7 @@ separate counters.
 floor`. A reply section is usually `floor`: replies behind a login are
 unreachable, and the number must not be presented as a total.
 
-**Parsers are pure functions with tests.** 112 unit tests, no network, run in CI:
+**Parsers are pure functions with tests.** 116 unit tests, no network, run in CI:
 
 ```bash
 python3 -m unittest discover -s tests -v

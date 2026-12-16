@@ -36,6 +36,9 @@ from ..transport import TransportError
 from .base import Ctx, EndpointError, record_parse
 
 NAME = "profile"
+EP_TIMELINE = "profile:timeline"
+EP_PEOPLE = "profile:people"
+EP_SEARCH_USERS = "profile:search-users"
 CAPABILITY = "profile"
 NEEDS_TOR = False
 
@@ -44,7 +47,8 @@ MAX_COUNT = 200
 MAX_PAGES = 20
 MAX_QUERY = 120
 MAX_USER_PAGES = 3
-MAX_STATUS_ATTEMPTS = 6
+MAX_STATUS_ATTEMPTS = 3
+FX_SEARCH_USERS_503_TTL = 300
 
 _RESULTS_RE = re.compile(r'"results"\s*:\s*\[')
 _CURSOR_RE = re.compile(r'"cursor"\s*:\s*\{[^}]*"bottom"\s*:\s*"([^"]+)"')
@@ -53,7 +57,7 @@ _CURSOR_RE = re.compile(r'"cursor"\s*:\s*\{[^}]*"bottom"\s*:\s*"([^"]+)"')
 # ------------------------------------------------------------------- profile
 
 
-def profile(ctx, handle) -> Dict[str, Any]:
+def profile(ctx, handle, *, fast: bool = False) -> Dict[str, Any]:
     """Return one account's profile.
 
     The result is ``{"handle", "user", "source", "fetched_at"}`` where
@@ -61,21 +65,20 @@ def profile(ctx, handle) -> Dict[str, Any]:
     follower counts, join date, ...).
     """
     handle = _clean_handle(handle)
-    # /2/profile occasionally answers 404 for an account that exists (seen on
-    # @jack while /profile/jack answered 200 on the same host).  The v1 shape
-    # carries the same fields, so it is the fallback rather than an error.
     user = None
     status = None
-    # A burst of requests makes this upstream answer 404 {"message":"User not
-    # found"} for accounts that exist; the same URL pending a few seconds is
-    # 200 again.  One delayed retry separates "rate limited" from "gone".
-    for round_no in range(2):
+    saw_rate_limit = False
+    max_rounds = 1 if fast else 2
+    for round_no in range(max_rounds):
         for path in (f"{FX2}/profile/{handle}", f"https://api.fxtwitter.com/{handle}"):
             try:
-                resp = _get(ctx, path, cache_ttl=600)
+                resp = _get(ctx, path, cache_ttl=600, retries=0)
             except EndpointError as exc:
                 status = exc.status
-                if exc.kind not in (diag.NOT_FOUND, diag.RATE_LIMITED):
+                if exc.kind == diag.RATE_LIMITED:
+                    saw_rate_limit = True
+                    continue
+                if exc.kind != diag.NOT_FOUND:
                     raise
                 continue
             status = resp.status
@@ -83,20 +86,19 @@ def profile(ctx, handle) -> Dict[str, Any]:
             if user:
                 break
         if not user and not ctx.expired():
-            # /2/profile/{handle} has answered 404 "User not found" for accounts
-            # that exist, for hours at a time, while /2/profile/{handle}/statuses
-            # kept answering 200.  The status objects carry the same author
-            # record, so the profile is derived from the timeline instead of
-            # reporting a live account as missing.
+            # /2/profile/{handle} occasionally answers 404 for live accounts
+            # while /2/profile/{handle}/statuses keeps answering 200.
             try:
                 user = _profile_from_statuses(ctx, handle)
                 if user:
                     status = 200
             except EndpointError as exc:
                 status = exc.status or status
-        if user or round_no or ctx.expired():
+                if exc.kind == diag.RATE_LIMITED:
+                    saw_rate_limit = True
+        if user or round_no or ctx.expired() or not saw_rate_limit:
             break
-        time.sleep(1.5)
+        time.sleep(1.0)
     record_parse(ctx, NAME, bool(user))
     if not user:
         raise EndpointError(diag.NOT_FOUND, f"no profile for @{handle}", status, NAME)
@@ -112,7 +114,7 @@ def profile(ctx, handle) -> Dict[str, Any]:
 def _profile_from_statuses(ctx: Ctx, handle: str) -> Optional[dict]:
     """Derive a profile from the author record of the account's own timeline."""
     url = f"{FX2}/profile/{handle}/statuses?count=10&with_replies=1"
-    resp = _get(ctx, url, cache_ttl=300)
+    resp = _get(ctx, url, cache_ttl=300, retries=0)
     payload = _json(resp)
     rows = payload.get("results")
     if not isinstance(rows, list):
@@ -246,14 +248,16 @@ def _statuses_page(ctx: Ctx, handle: str, size: int, cursor: Optional[str],
     for attempt in range(MAX_STATUS_ATTEMPTS):
         url = _statuses_url(handle, attempt_size, cursor)
         try:
-            resp = ctx.transport.get(url, endpoint=NAME, timeout=ctx.slice(20), retries=1,
+            resp = ctx.transport.get(url, endpoint=EP_TIMELINE, timeout=ctx.slice(15), retries=1,
                                      cache_ttl=600, same_host_only=True)
         except TransportError as exc:
             last_error = exc
+            if "circuit open" in (exc.detail or ""):
+                raise EndpointError(diag.FAILED, exc.detail, exc.status, EP_TIMELINE)
             if exc.kind == diag.BUDGET:
                 raise EndpointError(diag.BUDGET,
                                     "the time budget ran out while paging the timeline",
-                                    exc.status, NAME)
+                                    exc.status, EP_TIMELINE)
             # A true mid-stream cut still leaves usable rows behind; salvage
             # them before paying for a smaller page that may truncate again.
             partial = getattr(exc, "partial", b"") or b""
@@ -266,15 +270,17 @@ def _statuses_page(ctx: Ctx, handle: str, size: int, cursor: Optional[str],
                     return rows, salvaged_cursor or cursor, True, False
             notes.append(f"page attempt {attempt + 1}: {exc.kind} ({exc.detail})"[:200])
             attempt_size = max(10, attempt_size // 2)
-            _sleep_backoff(ctx, min(3 + attempt * 3, 15))
+            _sleep_backoff(ctx, min(1.0 + attempt, 3.0))
             continue
 
         if not resp.ok:
             last_error = TransportError(diag.classify_http(resp.status), f"HTTP {resp.status}",
                                         resp.status)
             notes.append(f"page attempt {attempt + 1}: HTTP {resp.status}"[:200])
+            if resp.status == 404:
+                break
             attempt_size = max(10, attempt_size // 2)
-            _sleep_backoff(ctx, min(3 + attempt * 3, 15))
+            _sleep_backoff(ctx, min(1.0 + attempt, 3.0))
             continue
 
         if _content_length_mismatch(resp):
@@ -430,7 +436,7 @@ def _people(ctx: Ctx, handle: str, which: str, count: int,
         url = f"{FX2}/profile/{handle}/{which}?count={count}"
         if current:
             url += "&cursor=" + urllib.parse.quote(str(current), safe="")
-        resp = _get(ctx, url, cache_ttl=300)
+        resp = _get(ctx, url, cache_ttl=300, endpoint=EP_PEOPLE)
         payload = _json(resp)
         batch = parsers.from_fx2_users(payload)
         users.extend(batch)
@@ -498,18 +504,28 @@ def search_users(ctx, query, count=20) -> Dict[str, Any]:
     source = "fxembed"
     fx_err: Optional[EndpointError] = None
 
-    url = f"{FX2}/search/users?q={urllib.parse.quote(text, safe='')}&count={count}"
-    try:
-        resp = _get(ctx, url, cache_ttl=300, retries=0)
-        payload = _json(resp)
-        users = parsers.from_fx2_users(payload)
-        cursor = parsers.cursor_of(payload)
-        if not users:
-            notes.append("fxembed returned no rows; falling back to nitter")
-    except EndpointError as exc:
-        fx_err = exc
-        detail = exc.detail or exc.kind
-        notes.append(f"fxembed user search unavailable ({detail}); falling back to nitter")
+    store = getattr(ctx, "store", None) or getattr(getattr(ctx, "transport", None), "store", None)
+    fx_503_key = util.stable_key("fxembed", "search-users-unavailable")
+    fx_cached_err = store.cache_get(fx_503_key) if store is not None else None
+
+    if fx_cached_err:
+        fx_err = EndpointError(diag.FAILED, str(fx_cached_err), 503, EP_SEARCH_USERS)
+        notes.append(f"fxembed user search skipped ({fx_cached_err}); using nitter")
+    else:
+        url = f"{FX2}/search/users?q={urllib.parse.quote(text, safe='')}&count={count}"
+        try:
+            resp = _get(ctx, url, cache_ttl=300, retries=0, endpoint=EP_SEARCH_USERS)
+            payload = _json(resp)
+            users = parsers.from_fx2_users(payload)
+            cursor = parsers.cursor_of(payload)
+            if not users:
+                notes.append("fxembed returned no rows; falling back to nitter")
+        except EndpointError as exc:
+            fx_err = exc
+            detail = exc.detail or exc.kind
+            if exc.status == 503 and store is not None:
+                store.cache_put(fx_503_key, detail, FX_SEARCH_USERS_503_TTL)
+            notes.append(f"fxembed user search unavailable ({detail}); falling back to nitter")
 
     if not users and ctx.enabled("nitter") and not ctx.expired():
         from . import nitter as nitter_ep
@@ -518,13 +534,12 @@ def search_users(ctx, query, count=20) -> Dict[str, Any]:
             nitter_users, nitter_cursor = nitter_ep.search_users(ctx, text, count)
         except EndpointError as nexc:
             notes.append(f"nitter user search failed ({nexc.detail or nexc.kind})")
-            # Last resort: if the query itself is a valid handle, try direct
-            # profile resolution so exact handle lookups still succeed even
-            # when both FxEmbed search (503) and Nitter (rate-limited) refuse.
+            # Last resort: if the query itself is a valid handle, try a single
+            # fast profile lookup so exact handle lookups still succeed quickly.
             direct_handle = safety.safe_handle(text)
             if direct_handle and not ctx.expired():
                 try:
-                    found_profile = profile(ctx, direct_handle)
+                    found_profile = profile(ctx, direct_handle, fast=True)
                     if found_profile and found_profile.get("user"):
                         users = [found_profile["user"]]
                         source = found_profile.get("source") or "fxembed:profile"
@@ -537,7 +552,7 @@ def search_users(ctx, query, count=20) -> Dict[str, Any]:
                     f"fxembed ({fx_err.detail or fx_err.kind}); "
                     f"nitter ({nexc.detail or nexc.kind})",
                     fx_err.status,
-                    NAME,
+                    EP_SEARCH_USERS,
                 ) from nexc
         else:
             if nitter_users:
@@ -587,16 +602,16 @@ def _clamp(value: Any, low: int, high: int, default: Optional[int] = None) -> in
     return max(low, min(high, number))
 
 
-def _get(ctx: Ctx, url: str, cache_ttl: int = 600, retries: int = 2):
+def _get(ctx: Ctx, url: str, cache_ttl: int = 600, retries: int = 2, endpoint: str = NAME):
     """One GET, with the transport errors turned into endpoint errors."""
     try:
-        resp = ctx.transport.get(url, endpoint=NAME, timeout=ctx.slice(20), retries=retries,
+        resp = ctx.transport.get(url, endpoint=endpoint, timeout=ctx.slice(15), retries=retries,
                                  cache_ttl=cache_ttl, same_host_only=True)
     except TransportError as exc:
-        raise EndpointError(exc.kind, exc.detail or "the request failed", exc.status, NAME) from exc
+        raise EndpointError(exc.kind, exc.detail or "the request failed", exc.status, endpoint) from exc
     if not resp.ok:
         raise EndpointError(diag.classify_http(resp.status), f"HTTP {resp.status}",
-                            resp.status, NAME)
+                            resp.status, endpoint)
     return resp
 
 

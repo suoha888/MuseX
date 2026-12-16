@@ -162,8 +162,12 @@ def tool_status(args: Dict[str, Any]) -> Dict[str, Any]:
     ctx = _ctx(float(args.get("budget") or 60))
     started = time.time()
 
-    def probe(index, module):
-        time.sleep(0.25 * (index % 4))
+    fx_shared = {"fxembed": 0, "fxtwitter": 1, "profile": 2, "trends": 3}
+
+    def probe(module):
+        slot = fx_shared.get(module.NAME)
+        if slot:
+            time.sleep(0.15 * slot)
         t0 = time.time()
         try:
             out = module.probe(ctx)
@@ -176,8 +180,8 @@ def tool_status(args: Dict[str, Any]) -> Dict[str, Any]:
         out["health"] = ctx.store.health(module.NAME)
         return out
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        rows = list(pool.map(lambda pair: probe(*pair), enumerate(ALL_ENDPOINTS)))
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        rows = list(pool.map(probe, ALL_ENDPOINTS))
     addr = tor_address()
     return {
         "version": __version__,

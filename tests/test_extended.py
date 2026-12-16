@@ -622,7 +622,7 @@ class TestGrokResponsesApi(unittest.TestCase):
 
 
 class TestSearchLegsCompliance(unittest.TestCase):
-    def test_startpage_blocks_on_anubis_without_solving_and_fails_fast_direct(self):
+    def test_startpage_skips_fast_without_tor_and_blocks_without_solving_when_forced(self):
         from unittest import mock
         from xread.endpoints import startpage
         from xread.endpoints.base import EndpointError
@@ -641,16 +641,24 @@ class TestSearchLegsCompliance(unittest.TestCase):
         ctx.transport.get.side_effect = fake_get
 
         with mock.patch.object(startpage, "egress", return_value=None):
-            with self.assertRaises(EndpointError) as err:
+            # Default without Tor: 0 network calls, immediate skip
+            with self.assertRaises(EndpointError) as err_skip:
                 startpage.search(ctx, "openai", 5)
+            self.assertEqual(err_skip.exception.kind, diag.BLOCKED)
+            self.assertEqual(len(calls), 0)
+
+            # With XREAD_TRY_DIRECT_CHALLENGED=1: 1 direct call, no PoW solve
+            with mock.patch.dict(os.environ, {"XREAD_TRY_DIRECT_CHALLENGED": "1"}):
+                with self.assertRaises(EndpointError) as err:
+                    startpage.search(ctx, "openai", 5)
             probe_res = startpage.probe(ctx)
 
         self.assertEqual(err.exception.kind, diag.BLOCKED)
-        self.assertEqual(len(calls), 2)  # 1 for search + 1 for probe (no retries, no PoW pass)
+        self.assertEqual(len(calls), 2)  # 1 for forced search + 1 for probe
         self.assertFalse(probe_res["ok"])
         self.assertIn("challenge", probe_res["detail"])
 
-    def test_ddg_fails_fast_without_tor(self):
+    def test_ddg_skips_fast_without_tor_and_fails_fast_when_forced(self):
         from unittest import mock
         from xread.endpoints import ddg
         from xread.endpoints.base import EndpointError
@@ -669,8 +677,14 @@ class TestSearchLegsCompliance(unittest.TestCase):
         ctx.transport.get.side_effect = fake_get
 
         with mock.patch.object(ddg, "egress", return_value=None):
-            with self.assertRaises(EndpointError) as err:
+            with self.assertRaises(EndpointError) as err_skip:
                 ddg.search(ctx, "openai", 5)
+            self.assertEqual(err_skip.exception.kind, diag.BLOCKED)
+            self.assertEqual(len(calls), 0)
+
+            with mock.patch.dict(os.environ, {"XREAD_TRY_DIRECT_CHALLENGED": "1"}):
+                with self.assertRaises(EndpointError) as err:
+                    ddg.search(ctx, "openai", 5)
 
         self.assertEqual(err.exception.kind, diag.BLOCKED)
         self.assertEqual(len(calls), 1)  # single direct attempt, not 4
@@ -849,3 +863,88 @@ class TestQualityFixes(unittest.TestCase):
 
         lat_posts, _, _ = search_mod.fuse([leg], "DeepSeek launch", 5, now=now, sort="latest")
         self.assertEqual(lat_posts[0].id, "1")
+
+
+class TestSpeedAndReliability(unittest.TestCase):
+    def test_parse_ref_accepts_article_urls_and_normalizes_i_status(self):
+        from xread import util
+
+        self.assertEqual(
+            util.parse_ref("https://x.com/HeyZaraKhan/article/2068252091861074139"),
+            ("HeyZaraKhan", "2068252091861074139"),
+        )
+        self.assertEqual(
+            util.parse_ref("https://x.com/i/status/20"),
+            (None, "20"),
+        )
+
+    def test_search_users_failures_do_not_trip_profile_or_timeline_circuits(self):
+        from xread.endpoints import profile as profile_mod
+
+        st = _store()
+        for _ in range(6):
+            st.record(profile_mod.EP_SEARCH_USERS, False, diag.FAILED, 10)
+        self.assertTrue(st.circuit_open(profile_mod.EP_SEARCH_USERS))
+        self.assertFalse(st.circuit_open(profile_mod.NAME))
+        self.assertFalse(st.circuit_open(profile_mod.EP_TIMELINE))
+        self.assertFalse(st.circuit_open(profile_mod.EP_PEOPLE))
+
+    def test_search_caches_non_empty_results_and_skips_straggler(self):
+        import time as _time
+        from unittest import mock
+        from xread import search as search_mod
+        from xread.endpoints.base import Ctx
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+        calls = {"fast": 0}
+
+        class FastLeg:
+            NAME = "fast"
+
+            @staticmethod
+            def search(_ctx, query, count):
+                calls["fast"] += 1
+                return [Post(id=str(100 + i), author="a", text=f"{query} {i}") for i in range(count)]
+
+        class SlowLeg:
+            NAME = "slow"
+
+            @staticmethod
+            def search(_ctx, query, count):
+                _time.sleep(2.0)
+                return []
+
+        with mock.patch.object(search_mod, "FAST_GRACE_AFTER_HIT_S", 0.15), \
+                mock.patch.object(search_mod, "MAX_WAIT_WITH_HITS_S", 0.3):
+            t0 = _time.time()
+            r1 = search_mod.search(ctx, "hello", 3, legs=(FastLeg, SlowLeg), leg_budget=5.0)
+            dt1 = _time.time() - t0
+            r2 = search_mod.search(ctx, "hello", 3, legs=(FastLeg, SlowLeg), leg_budget=5.0)
+
+        self.assertLess(dt1, 1.0)
+        self.assertEqual(len(r1["posts"]), 3)
+        self.assertEqual(calls["fast"], 1)  # second search hit the 60s cache
+        self.assertTrue(r2.get("cached"))
+
+    def test_nitter_uses_short_ttl_for_failed_probes(self):
+        from unittest import mock
+        from xread.endpoints import nitter
+        from xread.endpoints.base import Ctx
+
+        st = _store()
+        ctx = Ctx(transport=transport.Transport(store=st), store=st)
+        ttls = []
+        orig_put = st.cache_put
+
+        def spy_put(key, val, ttl):
+            ttls.append((val, ttl))
+            return orig_put(key, val, ttl)
+
+        with mock.patch.object(st, "cache_put", side_effect=spy_put), \
+                mock.patch.object(nitter, "_probe_uncached", side_effect=["transport", "ok"]):
+            nitter._probe_host(ctx, "bad.example")
+            nitter._probe_host(ctx, "good.example")
+
+        self.assertEqual(ttls[0], ("transport", nitter.FAIL_TTL))
+        self.assertEqual(ttls[1], ("ok", nitter.POOL_TTL))

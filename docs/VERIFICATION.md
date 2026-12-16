@@ -584,7 +584,7 @@ test_no_credentials_has_guidance (test_extended.TestDiagnostic
 … [truncated at 4000 characters]
 ```
 
-No network. 112 tests.
+No network. 116 tests.
 
 exit code: `0`
 

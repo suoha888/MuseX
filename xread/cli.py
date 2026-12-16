@@ -596,11 +596,14 @@ def cmd_status(args) -> int:
     ctx = build_ctx(args)
     started = time.time()
 
-    def probe(index, module):
-        # Stagger the probes: several read sources share one upstream host, and
-        # firing every probe at once made that host answer 404 for a profile
-        # that reads fine on its own — a false DOWN in the health matrix.
-        time.sleep(0.25 * (index % 4))
+    fx_shared = {"fxembed": 0, "fxtwitter": 1, "profile": 2, "trends": 3}
+
+    def probe(module):
+        # Only stagger endpoints that share api.fxtwitter.com so independent
+        # hosts probe immediately in parallel without false 404 bursts.
+        slot = fx_shared.get(module.NAME)
+        if slot:
+            time.sleep(0.15 * slot)
         t0 = time.time()
         try:
             out = module.probe(ctx)
@@ -613,8 +616,8 @@ def cmd_status(args) -> int:
         out["health"] = ctx.store.health(module.NAME)
         return out
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        rows = list(pool.map(lambda pair: probe(*pair), enumerate(ALL_ENDPOINTS)))
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        rows = list(pool.map(probe, ALL_ENDPOINTS))
 
     from .transport import tor_address, tor_reachable
 

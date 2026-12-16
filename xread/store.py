@@ -228,7 +228,7 @@ class Store:
 
 
 CIRCUIT_THRESHOLD = 4
-CIRCUIT_COOLDOWN = 180  # seconds a tripped endpoint stays parked
+CIRCUIT_COOLDOWN = 90   # seconds a tripped endpoint stays parked
 
 
 _default_store: Optional[Store] = None

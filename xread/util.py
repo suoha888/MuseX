@@ -15,13 +15,14 @@ from datetime import datetime, timezone
 HANDLE_RE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
 ID_RE = re.compile(r"^\d{1,25}$")
 
-# x.com / twitter.com / mobile / m / i/web / /statuses/ legacy form
+# x.com / twitter.com / mobile / m / i/web / /statuses/ legacy form / /article/
 # ids are 1-25 digits: early posts have very short ids (jack/status/20 is real)
 STATUS_URL_RE = re.compile(
     r"(?:https?://)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/"
-    r"(?:i/web/)?(?:([A-Za-z0-9_]{1,15})/)?status(?:es)?/(\d{1,25})",
+    r"(?:i/web/)?(?:([A-Za-z0-9_]{1,15})/)?(?:status(?:es)?|article)/(\d{1,25})",
     re.I,
 )
+_RESERVED_REF_HANDLES = frozenset({"i", "web", "home", "status", "statuses", "article"})
 BARE_ID_RE = re.compile(r"^\d{1,25}$")
 
 # mirror hosts that wrap a status URL; treated as a source of the id only
@@ -48,15 +49,21 @@ def parse_ref(value: str):
     v = value.strip()
     m = STATUS_URL_RE.search(v)
     if m:
-        return m.group(1), m.group(2)
+        handle = m.group(1)
+        if handle and handle.lower() in _RESERVED_REF_HANDLES:
+            handle = None
+        return handle, m.group(2)
     if BARE_ID_RE.match(v):
         return None, v
-    # oembed / mirror URLs: pull the inner status URL if there is one
+    # oembed / mirror URLs: pull the inner status/article URL if there is one
     if _OEMBED_RE.search(v) or any(h in v for h in MIRROR_HOSTS):
-        inner = re.search(r"status(?:es)?[/%2F]+(\d{1,25})", v, re.I)
+        inner = re.search(r"(?:status(?:es)?|article)[/%2F]+(\d{1,25})", v, re.I)
         if inner:
-            handle = re.search(r"(?:x|twitter)\.com[/%2F]+([A-Za-z0-9_]{1,15})", v, re.I)
-            return (handle.group(1) if handle else None), inner.group(1)
+            handle_m = re.search(r"(?:x|twitter)\.com[/%2F]+([A-Za-z0-9_]{1,15})", v, re.I)
+            handle = handle_m.group(1) if handle_m else None
+            if handle and handle.lower() in _RESERVED_REF_HANDLES:
+                handle = None
+            return handle, inner.group(1)
     return None, None
 
 

@@ -25,6 +25,7 @@ FALLBACK = (fxtwitter, vxtwitter, oembed)
 
 ALL_SOURCES = PRIMARY + FALLBACK
 COMPLETENESS_FLOOR = 0.5
+PRIMARY_MERGE_GRACE_S = 1.5
 
 
 class ReadError(Exception):
@@ -65,12 +66,34 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
 
     enabled_primary = [s for s in PRIMARY if ctx.enabled(s.NAME)]
     if merge and len(enabled_primary) > 1:
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+        import time
 
-        with ThreadPoolExecutor(max_workers=len(enabled_primary)) as pool:
-            futs = [(s, pool.submit(try_source, s)) for s in enabled_primary]
-            results = [(s, f.result()) for s, f in futs]
-        for source, candidate in results:
+        pool = ThreadPoolExecutor(max_workers=len(enabled_primary))
+        fut_to_idx = {pool.submit(try_source, s): i for i, s in enumerate(enabled_primary)}
+        ordered: List[Optional[Post]] = [None] * len(enabled_primary)
+        pending = set(fut_to_idx.keys())
+        first_ok_at: Optional[float] = None
+        try:
+            while pending:
+                if first_ok_at is not None:
+                    rem = (first_ok_at + PRIMARY_MERGE_GRACE_S) - time.time()
+                    if rem <= 0:
+                        break
+                    done, pending = wait(pending, timeout=rem, return_when=FIRST_COMPLETED)
+                else:
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for fut in done:
+                    idx = fut_to_idx[fut]
+                    cand = fut.result()
+                    ordered[idx] = cand
+                    if cand is not None and first_ok_at is None:
+                        first_ok_at = time.time()
+        finally:
+            pool.shutdown(wait=False)
+        for source, candidate in zip(enabled_primary, ordered):
             if candidate is None:
                 continue
             if post is None:

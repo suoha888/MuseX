@@ -153,7 +153,7 @@ def main():
     print("running tests", file=sys.stderr)
     code, text = run([PY, "-m", "unittest", "discover", "-s", "tests", "-v"], 4000)
     out.append("### Unit tests\n\n```console\n$ python3 -m unittest discover -s tests -v\n"
-               + text + "\n```\n\nNo network. 112 tests.\n\nexit code: `" + str(code) + "`\n")
+               + text + "\n```\n\nNo network. 116 tests.\n\nexit code: `" + str(code) + "`\n")
 
     out += [
         "---",

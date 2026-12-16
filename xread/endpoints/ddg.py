@@ -21,7 +21,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Tuple
 
-from .. import diag
+from .. import diag, util
 from ..model import Post
 from ..parsers_search import detect_lang, parse_ddg_html
 from ..transport import TransportError
@@ -83,12 +83,19 @@ def _fetch(ctx: Ctx, url: str, attempts: int = MAX_ATTEMPTS) -> Tuple[List[Post]
 def search(ctx: Ctx, query: str, count: int) -> List[Post]:
     """Search X through DuckDuckGo's html endpoint.
 
-    Returns at most `count` posts.  Raises EndpointError when every
-    circuit was challenged or the endpoint failed; an answer with no x.com
-    result is an empty result, not a failure.
+    Returns at most `count` posts.  Without Tor, direct requests are almost
+    always answered with a 202 bot challenge, so this leg skips immediately
+    unless XREAD_TRY_DIRECT_CHALLENGED=1 is set.
     """
     if not ctx.enabled(NAME):
         raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
+    if egress(ctx, NAME) != "tor" and not util.env_flag("XREAD_TRY_DIRECT_CHALLENGED", False):
+        raise EndpointError(
+            diag.BLOCKED,
+            "skipped without Tor (direct egress is challenged)",
+            None,
+            NAME,
+        )
     zh = detect_lang(query) == "zh"
     plans = [(_url(query), MAX_ATTEMPTS)]
     if zh:

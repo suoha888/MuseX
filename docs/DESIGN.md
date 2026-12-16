@@ -195,7 +195,7 @@ credential.
 ## 11. Parsers are pure functions; health is measured
 
 `xread/parsers*.py` and `xread/endpoints/*` take bytes in and return structs out,
-with no globals and no I/O, so upstream fixture tests are cheap. 112 unit tests
+with no globals and no I/O, so upstream fixture tests are cheap. 116 unit tests
 run without network.
 
 `status` additionally records a **parse rate** per endpoint. HTTP 200 with zero
