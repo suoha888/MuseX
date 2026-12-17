@@ -42,22 +42,42 @@ xread read <链接或id> [--fast]         # full post (Article / note reconstruc
 xread thread <链接或id>                # the author's self-reply thread + start path
 xread replies <链接或id> --count 50    # reply section (real paging; count is a floor)
 xread timeline <handle> --count 20     # recent posts, salvage + coverage
-xread search "<关键词>" --count 20     # fused multi-leg search (--sort balanced|top|latest --enrich --explain)
+xread search "<关键词>" --count 20     # --mode fast|balanced|deep; --since 1h; --from HANDLE; --min-likes N; --fresh
 xread trends [--region japan]          # X trends with change markers
 xread hot [weibo|zhihu|douyin|...]     # Chinese hot lists
 xread hot weibo --to-search 2          # …and search X for the top titles
-xread watch <词...>                    # keyword velocity (needs repeated runs)
+xread watch <词...> --window 1h         # recent sampled activity; needs comparable past windows
 xread profile <handle>
 xread followers <handle> / following <handle> / search-users "<词>"
 xread batch urls.txt [--fast]          # many posts in parallel
 xread media <链接或id> --out DIR       # download images / video posters
 xread grok "<问题>" --posts 5          # Grok about X + the posts it cites
 xread status                           # channel health matrix
-xread mcp                              # stdio MCP server (14 tools)
+xread mcp                              # stdio MCP server (16 tools)
 ```
 
 Global switches: `--json`; `--budget 秒`; `--no-leg NAME` / `--no-source NAME`;
 `--raw` skips the untrusted wrapper (**do not use it for agent input**).
+
+## Anonymous search policy (v1.2)
+
+- Default to the anonymous search/read path. Never invoke Grok or other
+  credentialed tools as a silent fallback; only use an explicitly requested,
+  already configured Grok channel.
+- For a quick lookup: `search "query" --mode fast`. For research:
+  `search "query" --mode deep --sort latest --since 24h --json`.
+- Translate explicit user constraints into local filters: `--from HANDLE`,
+  `--since` / `--until` (UTC ISO or relative 1h/7d), `--lang` (reported
+  language only), `--min-likes`, `--min-views`, `--min-reposts`,
+  `--min-bookmarks`, `--exclude-replies`, `--has-media`, `--exact`.
+  Unknown evidence is excluded and counted, not assumed to meet a threshold.
+- Check `outcome`: no_matches means no returned candidate matched (not that
+  X lacks matching posts); upstream_failure means search unavailable.
+  Check source_coverage, discovered_via, evidence, and filter_rejections.
+  Use `read` to verify important claims; never treat an indexed snippet as
+  verified full text. Search is sampled/partial even if all legs work.
+- Watch reports sampled activity, not a live firehose. A saturated sample,
+  cached sample, repeated window, or upstream error is not a trend signal.
 
 ## Routing rules (decide from the input, do not guess)
 

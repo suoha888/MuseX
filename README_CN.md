@@ -30,9 +30,30 @@ python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
 仅依赖 **Python 3.8+ 标准库**，零第三方依赖、无需编译、无需手动配置守护进程。
 通过 `bin/xread` 调用时会自动复用轻量级本地 Unix Socket 常驻进程（`~/.xread/daemon.sock`），在多次 CLI 调用之间保持 L1 内存缓存与 TLS 长连接复用，闲置 10 分钟后自动退出（设置 `XREAD_NO_DAEMON=1` 可关闭）。
 
-**已于 2026-12-13 实测验证**（macOS 26.5，Python 3.9.6，无 Tor，普通住宅网络）。实测覆盖项、已知问题与修复记录详见 [`docs/INVENTORY.md`](docs/INVENTORY.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
+**v1.1.0 历史实测（2026-12-13）**（macOS 26.5，Python 3.9.6，无 Tor，普通住宅网络）。实测覆盖项、已知问题与修复记录详见 [`docs/INVENTORY.md`](docs/INVENTORY.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
 ---
+
+## v1.2.0：免登录搜索专项升级
+
+核心只读链路不要求 X 账号、Cookie、API Key 或付费回退；Grok 继续作为单独、显式选择的可选能力，不参与默认搜索。
+
+```bash
+python3 -m xread search "AI agents" --mode fast --count 10
+python3 -m xread search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
+python3 -m xread search "人工智能" --lang zh --min-views 1000 --fresh --json
+python3 -m xread search "AI" --from OpenAI --exclude-replies --has-media --json
+python3 -m xread watch "AI agents" --window 1h --count 20 --json
+```
+
+- 三档速度/覆盖模式：Fast 快速返回，Balanced 平衡，Deep 在预算内等待所有通道并尝试补全候选。
+- 统一过滤：时间、作者、语言、点赞、浏览、转发、收藏、评论状态、媒体、精确短语。先过滤再截取结果，无法核实的字段不会假装满足条件。
+- 结果明确区分找到内容、候选无匹配、上游不可用；不把搜索引擎索引称为完整实时 X 数据。
+- 直接读帖补全的正文和指标优先于陈旧的索引数据，返回发现通道和证据分类。
+- 下载安全加固：媒体域名白名单、禁止跳转到未知目标、禁止覆盖本地已有文件、限制解压及下载大小。
+- 热度采样按时间窗口和通道签名区分；同窗口不重复计数，错误及数量达到上限的样本不进入基线。
+
+详见 [验收标准、测试方法和后续路线图](docs/ACCEPTANCE_1_2.md)。没有同条件实测前，不宣称搜索召回率行业第一。
 
 ## 快速安装
 
@@ -54,7 +75,7 @@ python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
                           "cwd": "/absolute/path/to/xread"}}}
 ```
 
-内置 14 个 MCP 工具，与 CLI 共享同一套核心逻辑与安全隔离层，配置模板见 `mcp.example.json`。
+内置 16 个 MCP 工具，与 CLI 共享同一套核心逻辑与安全隔离层，配置模板见 `mcp.example.json`。
 
 ### 作为独立 CLI 使用
 
@@ -79,7 +100,7 @@ python3 -m xread status
 | 批量读取 | `batch urls.txt [--fast]` | Keep-Alive 连接池并发拉取 |
 | 媒体下载 | `media <url\|id> --out DIR` | 优先原图/原视频（上限 80 MB）；无视频流地址时明确标注封面帧 |
 | **Grok 通道** | `grok "<question>" --posts N` | 可选插件：支持 xAI Responses API（`x_search`）或个人 Grok 会话，详见 [`docs/GROK.md`](docs/GROK.md) |
-| MCP 服务 | `mcp`（或 `python3 -m xread.mcp`） | stdio JSON-RPC，14 个工具 |
+| MCP 服务 | `mcp`（或 `python3 -m xread.mcp`） | stdio JSON-RPC，16 个工具 |
 | 通道体检 | `status` | 探测所有数据源，输出解析成功率与熔断状态 |
 
 全局参数：`--json`、`--budget SECONDS`、`--no-leg NAME`、`--no-source NAME`、`--concurrency N`、`--raw`（跳过安全防注入包裹，**切勿用于 Agent 输入**）。
@@ -91,7 +112,7 @@ python3 -m xread status
 - **全链路 Prompt-Injection 安全隔离**：所有外部抓取文本均经过带进程级随机 `nonce` 的 `<untrusted nonce="…">` 标签隔离，动态加长代码块围栏并转义伪造标记，CLI、`--json`、MCP 与 Grok 输出全部生效。
 - **失败即结构化诊断**：统一输出结构化诊断信封（错误类型、每次尝试耗时、可能原因、下一步排查建议），不抛裸 Traceback。
 - **诚实标注覆盖率**：每次输出都附带 `coverage: complete | partial | floor`，绝不把受登录墙限制的评论区样本夸大为全量。
-- **128 个离线单元测试**：纯函数解析器，无网络依赖即可运行 `python3 -m unittest discover -s tests -v`。
+- **离线单元测试**：纯函数解析器，无网络依赖即可运行 `python3 -m unittest discover -s tests -v`。
 
 ## 可选通道与环境变量
 

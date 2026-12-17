@@ -30,7 +30,7 @@ MAX_POST_CHARS = 20_000
 MAX_ARTICLE_CHARS = 120_000
 MAX_URL_CHARS = 500
 
-_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 _TAG_RE = re.compile(r"</?\s*untrusted[^>]*>", re.I)
 _MARKER_RE = re.compile(r"(?m)^(\s*)\[(xread)\]", re.I)
 
@@ -126,6 +126,12 @@ def safe_url(value, allow_hosts=None):
         if not m or m.group(1).lower() not in allow_hosts:
             return None
     return v
+
+
+def safe_lang(value):
+    if isinstance(value, str) and re.fullmatch(r"[a-zA-Z]{2,3}(?:-[a-zA-Z]{2,8})?", value):
+        return value.lower()
+    return None
 
 
 def safe_int(value):

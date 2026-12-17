@@ -90,10 +90,10 @@ server. Same code, same safety layer:
 ```
 
 `mcp.example.json` in the repository root is that snippet, ready to copy. The
-server speaks newline-delimited JSON-RPC on stdio and exposes 14 tools:
+server speaks newline-delimited JSON-RPC on stdio and exposes 16 tools:
 `xread_read`, `xread_thread`, `xread_replies`, `xread_timeline`, `xread_search`,
 `xread_trends`, `xread_hot`, `xread_profile`, `xread_followers`,
-`xread_following`, `xread_search_users`, `xread_grok`, `xread_media`,
+`xread_following`, `xread_search_users`, `xread_grok`, `xread_media`, `xread_watch`, `xread_batch`,
 `xread_status`.
 
 Handshake check without any host:

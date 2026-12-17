@@ -8,8 +8,8 @@ legs that rely on what a search engine has cached.
 Known weaknesses (read before trusting a result):
 
 * Public Nitter instances come and go, and many of them sit behind an
-  Anubis or Cloudflare challenge.  The pool is therefore refreshed from
-  status.d420.de and every host is admitted by a two-stage probe, so a
+  Anubis or Cloudflare challenge.  The pool uses reviewed hosts or operator-pinned domains; hosts are
+  admitted by a probe, so a
   dead host costs one probe instead of a full search timeout.
 * X's guest index answers multi-word and operator queries with nothing.
   The leg therefore searches the distinctive terms separately and scores
@@ -24,6 +24,7 @@ cookie jar beyond what the server hands out for the challenge page.
 from __future__ import annotations
 
 import os
+import re
 import time
 import urllib.parse
 from typing import List, Optional, Tuple
@@ -63,7 +64,6 @@ BUILTIN_HOSTS: Tuple[str, ...] = (
     "nitter.pp.ua",
 )
 
-D420_URL = "https://status.d420.de/api/v1/instances"
 POOL_TTL = 1800          # seconds a healthy probe result stays trusted
 FAIL_TTL = 120           # seconds a failed probe stays cached (avoid 30-min self-poisoning)
 PROBE_QUERY = "bitcoin"  # the probe query must return parseable posts
@@ -83,61 +83,18 @@ def _pinned_hosts() -> List[str]:
     hosts = []
     for item in raw.split(","):
         host = item.strip().lower().strip(".")
-        if host and " " not in host and "/" not in host:
+        if re.fullmatch(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}", host):
             hosts.append(host)
     return hosts
-
-
-def _d420_hosts(ctx: Ctx) -> List[str]:
-    """Live instance candidates from the community status board.
-
-    Only hosts that report points or recent pings are admitted; the rest
-    of the list is known-dead instances.  Any failure here is silent: the
-    built-in pool still works without it.
-    """
-    try:
-        resp = ctx.transport.get(D420_URL, endpoint=NAME, timeout=ctx.slice(8),
-                                 retries=1, cache_ttl=POOL_TTL, same_host_only=True)
-        if not resp.ok:
-            return []
-        data = resp.json()
-    except (TransportError, ValueError, AttributeError):
-        return []
-    rows = data.get("hosts") if isinstance(data, dict) else None
-    if not isinstance(rows, list):
-        return []
-    out: List[str] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        host = str(row.get("domain") or "").strip().lower().strip(".")
-        if not host or "/" in host or " " in host:
-            continue
-        points = row.get("points")
-        pings = row.get("recent_pings")
-        points_ok = isinstance(points, (int, float)) and points > 0
-        pings_ok = bool(pings) if not isinstance(pings, (int, float)) else pings > 0
-        if points_ok or pings_ok:
-            out.append(host)
-    return out
 
 
 def _candidate_hosts(ctx: Ctx) -> List[str]:
-    """Candidate instances: fresh community list first, built-in list last."""
-    pinned = _pinned_hosts()
-    if pinned:
-        return pinned
-    store = _store(ctx)
-    key = util.stable_key("nitter", "candidates")
-    cached = store.cache_get(key)
-    if isinstance(cached, list) and cached:
-        return [str(h) for h in cached]
-    hosts = _d420_hosts(ctx)
-    for host in BUILTIN_HOSTS:
-        if host not in hosts:
-            hosts.append(host)
-    store.cache_put(key, hosts, POOL_TTL)
-    return hosts
+    """Only use reviewed built-ins or domains explicitly pinned by the operator.
+
+    A remote status directory could inject arbitrary network destinations.
+    Keep it out of the automatic request path; new hosts require review.
+    """
+    return _pinned_hosts() or list(BUILTIN_HOSTS)
 
 
 def _ep(host: str) -> str:
@@ -334,8 +291,8 @@ def _select_usable_hosts(ctx: Ctx) -> Tuple[List[str], str]:
     if usable:
         return usable, "ok"
 
-    # Only pay the network cost of fetching status.d420.de when builtins had no live host.
-    if not pinned and not ctx.expired():
+    # Fall back to the remaining reviewed or explicitly pinned hosts.
+    if not ctx.expired():
         extra = [h for h in _candidate_hosts(ctx) if h not in initial[:MAX_PROBE_HOSTS]]
         if extra:
             deadline2 = time.time() + min(PROBE_DEADLINE_S, ctx.slice(PROBE_DEADLINE_S))

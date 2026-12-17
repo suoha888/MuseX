@@ -62,6 +62,19 @@ def _reply_parent_id(obj: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _reply_known(obj):
+    # Absence in a search snippet is not proof that a post is not a reply.
+    if _reply_parent_id(obj):
+        return True
+    for key in ("is_reply", "isReply"):
+        if type(obj.get(key)) is bool:
+            return obj[key]
+    for key in ("in_reply_to_status_id_str", "in_reply_to_status_id", "replying_to"):
+        if key in obj and obj[key] is None:
+            return False
+    return None
+
+
 def _reposted_by(obj: Dict[str, Any]) -> Optional[str]:
     rb = obj.get("reposted_by") or obj.get("retweeted_by")
     if isinstance(rb, dict):
@@ -129,6 +142,8 @@ def from_syndication(d: Any, endpoint: str = "syndication") -> Optional[Post]:
         author=safety.safe_handle(_first(user, "screen_name", "username")),
         author_name=_first(user, "name"),
         text=_first(d, "full_text", "text"),
+        lang=_first(d, "lang", "language"),
+        is_reply=_reply_known(d),
         created_at=_first(d, "created_at"),
         timestamp=util.parse_timestamp(_first(d, "created_at")),
         parent_id=util.clean_id(_first(d, "in_reply_to_status_id_str", "in_reply_to_status_id")),
@@ -181,6 +196,8 @@ def from_fx_tweet(t: Any, endpoint: str = "fxtwitter") -> Optional[Post]:
         author_name=_first(author, "name"),
         reposted_by=_reposted_by(t),
         text=_first(t, "text", "full_text"),
+        lang=_first(t, "lang", "language"),
+        is_reply=_reply_known(t),
         created_at=_first(t, "created_at", "created_timestamp"),
         timestamp=util.parse_timestamp(_first(t, "created_timestamp", "created_at")),
         url=safety.safe_url(_first(t, "url")),
@@ -274,6 +291,8 @@ def from_fx2_status(s: Any, endpoint: str = "fxembed") -> Optional[Post]:
         author_name=_first(author, "name"),
         reposted_by=_reposted_by(s),
         text=_first(s, "text", "full_text"),
+        lang=_first(s, "lang", "language"),
+        is_reply=_reply_known(s),
         created_at=_first(s, "created_at", "created_timestamp"),
         timestamp=util.parse_timestamp(_first(s, "created_timestamp", "created_at")),
         url=safety.safe_url(_first(s, "url")),

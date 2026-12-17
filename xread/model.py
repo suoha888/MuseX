@@ -14,7 +14,7 @@ from . import safety, util
 NUMERIC_FIELDS = ("likes", "reposts", "replies", "views", "bookmarks")
 SCALAR_FIELDS = (
     "author", "author_name", "reposted_by", "created_at", "timestamp",
-    "url", "parent_id", "quoted_id", "article_title",
+    "url", "parent_id", "quoted_id", "article_title", "lang", "is_reply",
 )
 BOOL_FIELDS = ("is_note", "is_article")
 
@@ -45,6 +45,8 @@ class Post:
     media: List[dict] = field(default_factory=list)
     # field name -> endpoint that supplied it
     sources: Dict[str, str] = field(default_factory=dict)
+    lang: Optional[str] = None
+    is_reply: Optional[bool] = None
 
     # ------------------------------------------------------------- construction
     def __post_init__(self):
@@ -52,6 +54,8 @@ class Post:
         self.author = safety.safe_handle(self.author)
         self.reposted_by = safety.safe_handle(self.reposted_by)
         self.parent_id = safety.safe_id(self.parent_id)
+        self.lang = safety.safe_lang(self.lang)
+        self.is_reply = True if self.parent_id else (self.is_reply if type(self.is_reply) is bool else None)
         self.quoted_id = safety.safe_id(self.quoted_id)
         for name in NUMERIC_FIELDS:
             setattr(self, name, util.parse_count(getattr(self, name)))
@@ -67,7 +71,7 @@ class Post:
 
     def mark_all(self, endpoint: str):
         for name in ("text", "author", "created_at", "parent_id", "quoted_id",
-                     "article_title", "article_blocks", "media", *NUMERIC_FIELDS):
+                     "article_title", "article_blocks", "media", "lang", "is_reply", "timestamp", *NUMERIC_FIELDS):
             if getattr(self, name, None) not in (None, "", [], {}):
                 self.sources.setdefault(name, endpoint)
         return self
@@ -88,27 +92,30 @@ class Post:
         src = endpoint or other.sources.get("text") or "unknown"
 
         if other.text and (not self.text or len(other.text) > len(self.text)):
-            self.text, self.sources["text"] = other.text, src
+            self.text, self.sources["text"] = other.text, other.sources.get("text", src)
 
         for name in SCALAR_FIELDS:
             if getattr(self, name) in (None, "") and getattr(other, name) not in (None, ""):
                 setattr(self, name, getattr(other, name))
-                self.sources[name] = src
+                self.sources[name] = other.sources.get(name, src)
 
+        if other.is_reply is True:
+            self.is_reply = True
+            self.sources["is_reply"] = other.sources.get("is_reply", src)
         for name in NUMERIC_FIELDS:
             mine, theirs = getattr(self, name), getattr(other, name)
             if theirs is not None and (mine is None or theirs > mine):
                 setattr(self, name, theirs)
-                self.sources[name] = src
+                self.sources[name] = other.sources.get(name, src)
 
         for name in BOOL_FIELDS:
             if getattr(other, name) and not getattr(self, name):
                 setattr(self, name, True)
-                self.sources[name] = src
+                self.sources[name] = other.sources.get(name, src)
 
         if other.article_blocks and not self.article_blocks:
             self.article_blocks = other.article_blocks
-            self.sources["article_blocks"] = src
+            self.sources["article_blocks"] = other.sources.get("article_blocks", src)
 
         if other.media:
             known = {m.get("url") for m in self.media if isinstance(m, dict)}
@@ -116,7 +123,7 @@ class Post:
                 if isinstance(m, dict) and m.get("url") not in known:
                     self.media.append(m)
                     known.add(m.get("url"))
-            self.sources.setdefault("media", src)
+            self.sources.setdefault("media", other.sources.get("media", src))
         return self
 
     def completeness(self) -> float:
@@ -134,7 +141,7 @@ class Post:
     def to_dict(self, include_sources: bool = True) -> Dict[str, Any]:
         out: Dict[str, Any] = {"id": self.id}
         for name in ("author", "author_name", "reposted_by", "url", "created_at", "timestamp",
-                     "parent_id", "quoted_id", "text", "article_title"):
+                     "parent_id", "quoted_id", "text", "article_title", "lang", "is_reply"):
             v = getattr(self, name)
             if v not in (None, ""):
                 out[name] = v

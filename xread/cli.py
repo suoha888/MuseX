@@ -36,7 +36,7 @@ def all_endpoints():
             trends, hot, profile, grok, media)
 
 # Long-form free text: wrapped in an untrusted envelope.
-WRAP_FIELDS = ("text", "description", "bio", "context", "answer")
+WRAP_FIELDS = ("text", "description", "bio", "context", "answer", "detail", "error", "message")
 # Short identifier-like fields: defanged but not wrapped.  A trend name or a
 # hot-list title is a token the caller wants to reuse as a search key, and an
 # envelope around it would add newlines and break single-line rendering.
@@ -77,7 +77,7 @@ def wrap_fields(obj: Any) -> Any:
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if k == "sources":
+            if k in ("sources", "_notice"):
                 # field provenance: endpoint names, not X-authored content
                 out[k] = v
             elif k in WRAP_FIELDS and isinstance(v, str) and v:
@@ -89,7 +89,7 @@ def wrap_fields(obj: Any) -> Any:
         return out
     if isinstance(obj, list):
         return [wrap_fields(i) for i in obj]
-    return obj
+    return safety.neutralize(obj) if isinstance(obj, str) else obj
 
 
 # Marks a rendered line as program-authored rather than fetched from X.
@@ -143,7 +143,7 @@ def _segments(text: str):
 
 def fail(envelope: diag.Diag, args):
     if args.json:
-        json.dump({"error": envelope.to_dict()}, sys.stdout, ensure_ascii=False, indent=2)
+        json.dump(wrap_fields({"error": envelope.to_dict(), "_notice": safety.agent_notice()}), sys.stdout, ensure_ascii=False, indent=2)
         sys.stdout.write("\n")
     else:
         sys.stdout.write(f"[xread] {envelope.kind}")
@@ -151,7 +151,7 @@ def fail(envelope: diag.Diag, args):
             sys.stdout.write(f" endpoint={envelope.endpoint}")
         sys.stdout.write("\n")
         for note in envelope.notes:
-            sys.stdout.write(f"  note: {note}\n")
+            sys.stdout.write(safety.wrap_untrusted(str(note), "diagnostic") + "\n")
         for cause in envelope.likely_causes:
             sys.stdout.write(f"  likely: {cause}\n")
         for action in envelope.next_actions:
@@ -162,12 +162,12 @@ def fail(envelope: diag.Diag, args):
 
 
 def header(command: str, **fields) -> str:
-    bits = " ".join(f"{k}={v}" for k, v in fields.items() if v not in (None, ""))
+    bits = " ".join(f"{k}={safety.neutralize(str(v)).replace(chr(10), chr(32)).replace(chr(13), chr(32))}" for k, v in fields.items() if v not in (None, ""))
     return PROSE + f"[xread] {command}" + (f" {bits}" if bits else "")
 
 
 def section(title: str) -> str:
-    return PROSE + title
+    return PROSE + safety.neutralize(str(title)).replace("\n", " ").replace("\r", " ")
 
 
 # ------------------------------------------------------------------ renderers
@@ -186,9 +186,9 @@ def render_post(post: dict, index: Optional[int] = None) -> str:
     if post.get("created_at"):
         bits.append(str(post["created_at"])[:19])
     line = head + (("  [" + ", ".join(bits) + "]") if bits else "")
-    body = (post.get("text") or "").strip()
+    body = safety.neutralize(str(post.get("text") or "")).strip()
     if post.get("url"):
-        line += f"\n    {post['url']}"
+        line += f"\n    {safety.neutralize(str(post['url']))}"
     if body:
         line += f"\n    {body}"
     return line
@@ -207,7 +207,7 @@ def render_posts(posts: List[dict], numbered: bool = True) -> str:
 def render_notes(notes: List[str]) -> str:
     if not notes:
         return ""
-    return "\n".join(PROSE + f"[xread] note: {n}" for n in notes)
+    return "\n".join(safety.wrap_untrusted(str(n), "diagnostic") for n in notes)
 
 
 # ------------------------------------------------------------------ commands
@@ -350,12 +350,18 @@ def cmd_search(args) -> int:
 
     ctx = build_ctx(args)
     legs = [l for l in search.LEGS if l.NAME not in (args.no_leg or [])]
-    result = search.search(ctx, args.query, args.count, legs=legs,
-                           leg_budget=args.leg_budget, explain=args.explain,
-                           sort=args.sort, enrich=args.enrich)
+    from .filters import SearchFilters, FILTER_KEYS
+    try:
+        filters = SearchFilters(**{k: getattr(args, k) for k in FILTER_KEYS})
+        result = search.search(ctx, args.query, args.count, legs=legs,
+                               leg_budget=args.leg_budget, explain=args.explain,
+                               sort=args.sort, enrich=args.enrich, mode=args.mode,
+                               filters=filters, fresh=args.fresh)
+    except ValueError as exc:
+        return fail(diag.failure("search", "invalid_arguments", observed=str(exc)), args)
 
     def renderer(r):
-        parts = [header("search", q=r["query"], sort=r.get("sort"), count=r["count"],
+        parts = [header("search", q=safety.neutralize(r["query"]).replace("\n", " "), sort=r.get("sort"), mode=r.get("mode"), count=r["count"],
                         legs=f"{sum(1 for l in r['legs'] if l['returned'])}/{len(r['legs'])}",
                         elapsed_ms=r["elapsed_ms"], coverage=r["coverage"])]
         parts.append(render_posts(r["posts"]))
@@ -363,12 +369,18 @@ def cmd_search(args) -> int:
         for leg in r["legs"]:
             parts.append(PROSE + f"  {leg['name']:<12} returned={leg['returned']:<4} "
                                  f"unique={leg.get('unique', 0):<4} {leg['kind']:<14} "
-                                 f"{leg['latency_ms']}ms  {leg.get('detail', '')}")
+                                 f"{leg['latency_ms']}ms")
+            if leg.get("detail"):
+                parts.append(safety.wrap_untrusted(leg["detail"], "upstream"))
         parts.append(render_notes(r["diagnostics"].get("notes", [])))
+        if r["filter_rejections"]:
+            parts.append(section("Filter rejections: " + json.dumps(r["filter_rejections"])))
+        if r["outcome"] == "upstream_failure":
+            parts.append(section("Search unavailable: inspect the leg failures above."))
         return "\n".join(p for p in parts if p)
 
     emit(result, args, renderer)
-    return 0
+    return 1 if result["outcome"] == "upstream_failure" else 0
 
 
 def cmd_trends(args) -> int:
@@ -740,74 +752,35 @@ def cmd_status(args) -> int:
 
 
 def cmd_watch(args) -> int:
-    """Keyword velocity against a rolling baseline.
-
-    The baseline is keyed by keyword *and* by the set of legs that produced
-    the sample.  A single shared baseline across legs — the common
-    implementation — compares Nitter's recall against SearXNG's and calls the
-    difference a trend.
-    """
-    from concurrent.futures import ThreadPoolExecutor
-    from . import search
-
-    ctx = build_ctx(args)
-    store = ctx.store
-
-    def _one_word(word: str):
-        return word, search.search(ctx, word, args.count, leg_budget=args.leg_budget)
-
-    if len(args.words) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(args.words))) as pool:
-            fetched = list(pool.map(_one_word, args.words))
-    else:
-        fetched = [_one_word(args.words[0])]
-
-    rows = []
-    for word, result in fetched:
-        posts = result["posts"]
-        n = len(posts)
-        engagement = sum((p.get("likes") or 0) + (p.get("reposts") or 0) for p in posts)
-        signature = ",".join(sorted(l["name"] for l in result["legs"] if l["returned"]))
-        key = util.stable_key("watch", word, signature)
-
-        history = store.cache_get(key) or {"n": [], "engagement": []}
-        hist_n = history.get("n", [])
-        hist_e = history.get("engagement", [])
-
-        verdict = "steady"
-        base_n = _median(hist_n)
-        base_e = _median(hist_e)
-        if not hist_n:
-            verdict = "new"
-        elif base_n and n >= 5 and n >= 2 * base_n:
-            verdict = "RISING"
-        elif base_e and engagement >= 20 and engagement >= 3 * base_e:
-            verdict = "RISING"
-        elif base_n and n * 2 <= base_n:
-            verdict = "falling"
-
-        history["n"] = (hist_n + [n])[-50:]
-        history["engagement"] = (hist_e + [engagement])[-50:]
-        store.cache_put(key, history, 30 * 24 * 3600)
-
-        rows.append({
-            "word": word, "posts": n, "engagement": engagement,
-            "baseline_posts": base_n, "baseline_engagement": base_e,
-            "verdict": verdict, "legs": signature, "samples": len(history["n"]),
-        })
-
-    result = {"rows": rows}
+    """Sample recent unique-post activity on comparable source signatures."""
+    from . import search, watch
+    from .filters import SearchFilters, time_boundary
+    now = time.time()
+    try:
+        window = now - time_boundary(args.window, now)
+        if not 60 <= window <= 86400 + 1 or not 1 <= len(args.words) <= 10:
+            raise ValueError("window must be 1m–24h and at most 10 keywords per run")
+        window_seconds = int(round(window / 60) * 60)
+        ctx = build_ctx(args)
+        rows = []
+        for word in dict.fromkeys(args.words):
+            result = search.search(ctx, word, args.count, leg_budget=args.leg_budget,
+                                   sort="latest", mode="deep", fresh=True,
+                                   filters=SearchFilters(since=args.window))
+            rows.append(watch.sample(ctx.store, word, result, window_seconds=window_seconds,
+                                     now=time.time(), count=args.count))
+    except ValueError as exc:
+        return fail(diag.failure("watch", "invalid_arguments", observed=str(exc)), args)
 
     def renderer(r):
-        parts = [header("watch", words=len(r["rows"]))]
+        parts = [header("watch", words=len(r["rows"]), coverage="sampled")]
         for row in r["rows"]:
-            parts.append(PROSE + f"  {row['word']:<20} posts={row['posts']:<4} "
-                                 f"engagement={row['engagement']:<8} "
-                                 f"baseline={row['baseline_posts']}  {row['verdict']}")
+            parts.append(f"  {row['word']}: posts={row['posts']} engagement={row['engagement']} "
+                         f"baseline={row['baseline_posts']} {row['verdict']}")
         return "\n".join(parts)
 
-    emit(result, args, renderer)
-    return 0
+    emit({"rows": rows, "coverage": "sampled"}, args, renderer)
+    return 1 if all(r["verdict"] == "unavailable" for r in rows) else 0
 
 
 def _median(values: List[int]):
@@ -916,6 +889,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--enrich", action="store_true",
                     help="fetch live metrics/full text for index hits before ranking")
     sp.add_argument("--explain", action="store_true", help="include per-post score breakdown")
+    sp.add_argument("--mode", choices=("fast", "balanced", "deep"), default="balanced")
+    sp.add_argument("--fresh", action="store_true", help="bypass fused-result cache")
+    sp.add_argument("--since", help="UTC ISO date/time or duration e.g. 1h, 7d")
+    sp.add_argument("--until", help="exclusive UTC ISO date/time or relative duration")
+    sp.add_argument("--from", dest="author", help="exact author handle")
+    sp.add_argument("--lang", help="require reported language code (unknown excluded)")
+    for metric in ("likes", "views", "reposts", "bookmarks"):
+        sp.add_argument("--min-" + metric, type=int)
+    sp.add_argument("--exclude-replies", action="store_true", help="exclude replies and unknown reply status")
+    sp.add_argument("--has-media", action="store_true")
+    sp.add_argument("--exact", action="store_true", help="require literal phrase match")
 
     sp = add("trends", cmd_trends, "trending topics")
     sp.add_argument("--region", default=None)
@@ -947,6 +931,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("watch", cmd_watch, "keyword velocity against a rolling baseline")
     sp.add_argument("words", nargs="+")
+    sp.add_argument("--window", default="1h", help="sample window, e.g. 15m, 1h, 1d")
     sp.add_argument("--count", type=int, default=20)
     sp.add_argument("--leg-budget", type=float, default=12.0)
 

@@ -10,6 +10,6 @@ All output passes through `xread.safety`; nothing fetched from X reaches the
 caller unwrapped.
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 __all__ = ["safety", "diag", "model", "util", "transport", "store", "read", "graph",
            "article", "search", "grok", "media", "mcp", "daemon"]
