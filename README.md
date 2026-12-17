@@ -35,7 +35,7 @@ python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
 Python 3.8+, standard library only. No install step, no manual daemon setup, no build.
 Running via `bin/xread` automatically uses a lightweight local Unix-socket worker (`~/.xread/daemon.sock`) that keeps the L1 RAM cache and TLS keep-alive connections warm across CLI calls and exits cleanly after 10 minutes idle (`XREAD_NO_DAEMON=1` disables it).
 
-**Verified against the live upstream on 2026-12-13** (macOS 26.5, Python 3.9.6,
+**Historical v1.1.0 live verification on 2026-12-13** (macOS 26.5, Python 3.9.6,
 no Tor, residential egress). What was proven, what was broken and fixed, and
 what is still unverified is in [`docs/INVENTORY.md`](docs/INVENTORY.md) and
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md). Short version: all read
@@ -44,6 +44,32 @@ from a machine without Tor (the mix moves with transient rate limits); Grok is
 implemented but needs your credential.
 
 ---
+
+## What's new in v1.2.0
+
+Anonymous search remains the default: no X account, browser cookies, API key,
+or paid fallback. Optional credentialed Grok is separate and never used by
+`search`.
+
+```bash
+python3 -m xread search "AI agents" --mode fast --count 10
+python3 -m xread search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
+python3 -m xread search "人工智能" --lang zh --min-views 1000 --fresh --json
+python3 -m xread search "AI" --from OpenAI --exclude-replies --has-media --json
+python3 -m xread watch "AI agents" --window 1h --count 20 --json
+```
+
+- **Fast / Balanced / Deep** control how long to wait for sources; Deep and filtered
+  Balanced searches collect more candidates and attempt bounded enrichment.
+- Date, author, source-reported language, minimum likes/views/reposts/bookmarks,
+  reply status, media and literal phrase filters run locally before final ranking.
+  Unknown fields fail strict filters; the rejection reason is reported.
+- Results distinguish `matches`, `no_matches`, and `upstream_failure`; index
+  coverage is never called complete. Each hit lists discovery channels and
+  whether a direct read enriched it.
+- Media downloads are HTTPS-host-pinned, size-bounded, and never overwrite files.
+  A rotating untrusted remote instance directory is no longer auto-contacted.
+- See [release acceptance and repeatable benchmark](docs/ACCEPTANCE_1_2.md).
 
 ## Install
 
@@ -68,7 +94,7 @@ Details, including the older `~/workspace/custom-skills/` layout:
                           "cwd": "/absolute/path/to/xread"}}}
 ```
 
-Fourteen tools, same code, same safety layer. `mcp.example.json` is that snippet.
+Sixteen tools, same code, same safety layer. `mcp.example.json` is that snippet.
 
 ### As a CLI
 
@@ -93,7 +119,7 @@ python3 -m xread status
 | Many posts | `batch urls.txt [--fast]` | concurrent fetch with keep-alive pooling |
 | Media | `media <url\|id> --out DIR` | originals where available (up to 80 MB); poster frames labeled when no video stream URL is returned |
 | **Grok** | `grok "<question>" --posts N` | pluggable: xAI Responses API (`x_search`) **or** your own Grok session — [`docs/GROK.md`](docs/GROK.md) |
-| MCP server | `mcp` (or `python3 -m xread.mcp`) | stdio JSON-RPC, 14 tools |
+| MCP server | `mcp` (or `python3 -m xread.mcp`) | stdio JSON-RPC, 16 tools |
 | Health | `status` | probes every channel, reports parse rate and circuit state |
 
 Global switches: `--json`, `--budget SECONDS`, `--no-leg NAME`, `--no-source NAME`,
@@ -141,7 +167,7 @@ separate counters.
 floor`. A reply section is usually `floor`: replies behind a login are
 unreachable, and the number must not be presented as a total.
 
-**Parsers are pure functions with tests.** 128 unit tests, no network, run in CI:
+**Offline regression tests.** Run the existing and new tests without upstream access:
 
 ```bash
 python3 -m unittest discover -s tests -v

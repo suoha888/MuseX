@@ -427,7 +427,7 @@ class Transport:
             raise
         self._checkin(key, conn, discard=resp.will_close)
 
-        data = self._decode(resp, data)
+        data = self._decode(resp, data, max_bytes or MAX_BODY)
         headers_out = list(resp.getheaders())
         return Response(resp.status, headers_out, data, url, circuit_id)
 
@@ -456,14 +456,14 @@ class Transport:
             except (socket.timeout, TimeoutError) as exc:
                 raw_partial = b"".join(chunks)
                 raise TransportError(diag.NETWORK, "body read timed out",
-                                     partial=self._decode_partial(resp, raw_partial)) from exc
+                                     partial=self._decode_partial(resp, raw_partial, cap)) from exc
             except (http.client.IncompleteRead, ConnectionError, ssl.SSLError) as exc:
                 # keep what arrived (including exc.partial from IncompleteRead),
                 # streaming-decompressed so downstream JSON salvage can read it.
                 tail = getattr(exc, "partial", b"") or b""
                 raw_partial = b"".join(chunks) + tail
                 raise TransportError(diag.NETWORK, f"incomplete body: {exc}",
-                                     partial=self._decode_partial(resp, raw_partial)) from exc
+                                     partial=self._decode_partial(resp, raw_partial, cap)) from exc
             if not chunk:
                 break
             total += len(chunk)
@@ -473,33 +473,32 @@ class Transport:
         return b"".join(chunks)
 
     @staticmethod
-    def _decode_partial(resp, data: bytes) -> bytes:
-        """Best-effort streaming decompression of a truncated body for salvage."""
+    def _decode_partial(resp, data: bytes, cap: int = MAX_BODY) -> bytes:
+        """Bound decoded bytes as well as network bytes, including partial gzip."""
         if not data:
             return b""
         encoding = (resp.getheader("Content-Encoding") or "").lower()
+        if "gzip" not in encoding and "deflate" not in encoding:
+            return data[:cap]
         try:
-            if "gzip" in encoding:
-                dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
-                return dec.decompress(data) + dec.flush()
-            if "deflate" in encoding:
-                dec = zlib.decompressobj()
-                return dec.decompress(data) + dec.flush()
+            window = 16 + zlib.MAX_WBITS if "gzip" in encoding else zlib.MAX_WBITS
+            decoded = bytearray()
+            remaining = data
+            while remaining:
+                dec = zlib.decompressobj(window)
+                decoded.extend(dec.decompress(remaining, cap - len(decoded) + 1))
+                if len(decoded) > cap or dec.unconsumed_tail:
+                    raise TransportError(diag.FAILED, "decompressed response exceeded byte cap")
+                remaining = dec.unused_data  # support concatenated gzip members
+                if not remaining or not dec.eof:
+                    break
+            return bytes(decoded)
         except (OSError, zlib.error, EOFError):
-            return data
-        return data
+            return data[:cap]
 
     @staticmethod
-    def _decode(resp, data: bytes) -> bytes:
-        encoding = (resp.getheader("Content-Encoding") or "").lower()
-        try:
-            if "gzip" in encoding:
-                return gzip.decompress(data)
-            if "deflate" in encoding:
-                return zlib.decompress(data)
-        except (OSError, zlib.error, EOFError):
-            return Transport._decode_partial(resp, data)
-        return data
+    def _decode(resp, data: bytes, cap: int = MAX_BODY) -> bytes:
+        return Transport._decode_partial(resp, data, cap)
 
     # ------------------------------------------------------------ public API
     def request(self, method: str, url: str, *, endpoint: str = "",
@@ -589,6 +588,10 @@ class Transport:
                         attempt.finish(diag.BLOCKED, resp.status, f"redirect not allowed: {location[:120]}")
                         self._note_failure(endpoint, diag.BLOCKED, record_health)
                         raise TransportError(diag.BLOCKED, f"redirect to {nxt[:120]} rejected by policy")
+                    if urllib.parse.urlsplit(current).hostname != urllib.parse.urlsplit(nxt).hostname:
+                        # Never forward credentials to a different origin.
+                        req_headers = {k: v for k, v in req_headers.items()
+                                       if k.lower() not in ("authorization", "cookie", "proxy-authorization", "x-api-key")}
                     current = nxt
                     redirects += 1
                     continue
@@ -633,7 +636,14 @@ class Transport:
     def _redirect_allowed(current: str, nxt: str, same_host_only: bool,
                           extra_hosts: Tuple[str, ...] = ()) -> bool:
         a, b = urllib.parse.urlsplit(current), urllib.parse.urlsplit(nxt)
-        if b.scheme != "https":
+        if b.scheme != "https" or b.username is not None or b.password is not None:
+            return False
+        try:
+            if b.port not in (None, 443):
+                return False
+        except ValueError:
+            return False
+        if not b.hostname:
             return False
         if not same_host_only:
             return True

@@ -12,8 +12,8 @@ transport).  No third-party dependency.
 from __future__ import annotations
 
 import json
+import math
 import sys
-import traceback
 from typing import Any, Callable, Dict, List, Optional
 
 from . import __version__, safety
@@ -39,6 +39,8 @@ def _transport() -> Transport:
 
 def _ctx(budget: float = 90.0) -> Ctx:
     """Build a per-call Ctx backed by the persistent keep-alive Transport."""
+    if not isinstance(budget, (int, float)) or not math.isfinite(budget) or not 0 < budget <= 300:
+        raise ValueError("budget must be between 0 and 300 seconds")
     tr = _transport()
     return Ctx(transport=tr, budget=Budget(budget), store=tr.store, disabled=set())
 
@@ -103,15 +105,61 @@ def tool_timeline(args: Dict[str, Any]) -> Dict[str, Any]:
 def tool_search(args: Dict[str, Any]) -> Dict[str, Any]:
     from . import search
 
-    query = str(args.get("query") or "").strip()
-    if not query:
-        raise ValueError("query is empty")
-    ctx = _ctx(float(args.get("budget") or 90))
-    return search.search(ctx, query, int(args.get("count") or 20),
-                         leg_budget=float(args.get("leg_budget") or 25),
-                         explain=bool(args.get("explain")),
-                         sort=str(args.get("sort") or "balanced"),
-                         enrich=bool(args.get("enrich")))
+    from .filters import SearchFilters, FILTER_KEYS
+
+    query = args.get("query")
+    ctx = _ctx(args.get("budget", 90))
+    filters = SearchFilters(**{k: args[k] for k in FILTER_KEYS if k in args})
+    return search.search(ctx, query, args.get("count", 20),
+                         leg_budget=args.get("leg_budget", 12),
+                         explain=args.get("explain", False), sort=args.get("sort", "balanced"),
+                         enrich=args.get("enrich", False), mode=args.get("mode", "balanced"),
+                         filters=filters, fresh=args.get("fresh", False))
+
+
+def tool_watch(args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import search, watch
+    from .filters import SearchFilters, time_boundary
+    import time
+
+    now = time.time()
+    query = args["query"]
+    window = args.get("window", "1h")
+    seconds = int(round((now - time_boundary(window, now)) / 60) * 60)
+    if not 60 <= seconds <= 86400:
+        raise ValueError("window must be 1m–24h")
+    ctx = _ctx(args.get("budget", 60))
+    count = args.get("count", 20)
+    result = search.search(ctx, query, count, sort="latest", mode="deep", fresh=True,
+                           filters=SearchFilters(since=window))
+    return watch.sample(ctx.store, query, result, window_seconds=seconds,
+                        now=time.time(), count=count)
+
+
+def tool_batch(args: Dict[str, Any]) -> Dict[str, Any]:
+    from . import read, util
+    import time
+
+    refs = args["refs"]
+    if not isinstance(refs, list) or not 1 <= len(refs) <= 20:
+        raise ValueError("refs must be a list of 1–20 X links or IDs")
+    ids = []
+    for ref in refs:
+        if not isinstance(ref, str) or len(ref) > 2048:
+            raise ValueError("each ref must be a bounded string")
+        _, pid = util.parse_ref(ref)
+        if not pid:
+            raise ValueError("invalid X post reference")
+        if pid not in ids:
+            ids.append(pid)
+    budget = args.get("budget", 60)
+    ctx = _ctx(budget)
+    posts, failed, timed_out = read.fetch_many(ctx, ids, concurrency=3,
+                                               deadline=time.time()+budget,
+                                               fast=args.get("fast", False))
+    return {"posts": _posts_json(posts), "requested":len(ids), "failed_ids":failed,
+            "timed_out":timed_out, "coverage":"complete" if len(posts)==len(ids) else
+            ("partial" if posts else "floor")}
 
 
 def tool_trends(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -283,13 +331,45 @@ TOOLS = [
         "handler": tool_search,
         "inputSchema": {
             "type": "object",
-            "properties": {"query": {"type": "string"}, "count": {"type": "integer"},
-                           "leg_budget": {"type": "number"},
+            "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 512},
+                           "count": {"type": "integer", "minimum": 1, "maximum": 100},
+                           "leg_budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 60},
+                           "budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 300},
+                           "mode": {"type": "string", "enum": ["fast", "balanced", "deep"]},
+                           "fresh": {"type": "boolean"},
+                           "since": {"type": "string"}, "until": {"type": "string"},
+                           "author": {"type": "string"}, "lang": {"type": "string"},
+                           "min_likes": {"type": "integer", "minimum": 0},
+                           "min_views": {"type": "integer", "minimum": 0},
+                           "min_reposts": {"type": "integer", "minimum": 0},
+                           "min_bookmarks": {"type": "integer", "minimum": 0},
+                           "exclude_replies": {"type": "boolean"},
+                           "has_media": {"type": "boolean"}, "exact": {"type": "boolean"},
                            "sort": {"type": "string", "enum": ["balanced", "top", "latest"]},
                            "enrich": {"type": "boolean"},
                            "explain": {"type": "boolean"}},
             "required": ["query"],
         },
+    },
+    {
+        "name": "xread_watch",
+        "description": "Sample recent keyword activity anonymously; comparable windows only, not a firehose.",
+        "handler": tool_watch,
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string", "maxLength": 512}, "window": {"type": "string"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 100},
+            "budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 300}},
+            "required": ["query"]},
+    },
+    {
+        "name": "xread_batch",
+        "description": "Read up to 20 X posts by supplied URLs/IDs; use individual read for article completion.",
+        "handler": tool_batch,
+        "inputSchema": {"type": "object", "properties": {
+            "refs": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20},
+            "fast": {"type": "boolean"},
+            "budget": {"type": "number", "exclusiveMinimum": 0, "maximum": 300}},
+            "required": ["refs"]},
     },
     {
         "name": "xread_trends",
@@ -396,11 +476,44 @@ def _err(id_, code: int, message: str, data: Any = None):
     return {"jsonrpc": "2.0", "id": id_, "error": error}
 
 
+def validate_args(args, schema):
+    if not isinstance(args, dict):
+        raise ValueError("arguments must be an object")
+    for name in schema.get("required", []):
+        if name not in args:
+            raise ValueError("missing required argument: " + name)
+    for name, value in args.items():
+        spec = schema.get("properties", {}).get(name)
+        if spec is None:
+            # Retain backwards compatibility with documented handler-only
+            # options, but validate bounded numeric fields below.
+            spec = {}
+        kind = spec.get("type")
+        if kind == "string" and (not isinstance(value, str) or len(value) > spec.get("maxLength", 8192)):
+            raise ValueError(name + " must be a bounded string")
+        if kind == "boolean" and type(value) is not bool:
+            raise ValueError(name + " must be boolean")
+        if kind in ("integer", "number"):
+            if (type(value) not in ((int,) if kind == "integer" else (int, float)) or
+                    not math.isfinite(value) or value < spec.get("minimum", 0) or
+                    value > spec.get("maximum", 10**12)):
+                raise ValueError(name + " is out of range")
+        if name in ("count", "pages", "max_posts", "posts", "budget", "leg_budget"):
+            cap = {"count": 500, "pages": 20, "max_posts": 500, "posts": 50,
+                   "budget": 300, "leg_budget": 60}[name]
+            if type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= cap:
+                raise ValueError(name + " is out of range")
+        if "enum" in spec and value not in spec["enum"]:
+            raise ValueError(name + " is not a supported option")
+
+
 def handle(request: Dict[str, Any]) -> Dict[str, Any]:
     """Handle one JSON-RPC request.  Pure enough to unit test."""
     method = request.get("method")
     id_ = request.get("id")
-    params = request.get("params") or {}
+    params = request.get("params", {})
+    if not isinstance(params, dict):
+        return _err(id_, -32602, "params must be an object")
 
     if method == "initialize":
         return _ok(id_, {
@@ -418,27 +531,28 @@ def handle(request: Dict[str, Any]) -> Dict[str, Any]:
         ]})
     if method == "tools/call":
         name = params.get("name")
-        tool = BY_NAME.get(name)
+        tool = BY_NAME.get(name) if isinstance(name, str) else None
         if not tool:
             return _err(id_, -32602, f"unknown tool {name!r}")
-        args = params.get("arguments") or {}
+        args = params.get("arguments", {})
         try:
-            payload = tool["handler"](args if isinstance(args, dict) else {})
+            validate_args(args, tool["inputSchema"])
+            payload = tool["handler"](args)
         except ReadError as exc:
             return _ok(id_, {
                 "content": [{"type": "text",
-                             "text": json.dumps({"error": exc.envelope.to_dict()},
+                             "text": json.dumps(wrap_fields({"error": exc.envelope.to_dict(), "_notice": safety.agent_notice()}),
                                                 ensure_ascii=False, indent=2)}],
                 "isError": True,
             })
         except EndpointError as exc:
             return _ok(id_, {
-                "content": [{"type": "text", "text": f"xread error ({exc.kind}): {exc.detail}"}],
+                "content": [{"type": "text", "text": safety.agent_notice() + "\n" + safety.wrap_untrusted(f"xread error ({exc.kind}): {exc.detail}", "diagnostic")}],
                 "isError": True,
             })
         except (ValueError, KeyError) as exc:
             return _ok(id_, {
-                "content": [{"type": "text", "text": f"invalid arguments: {exc}"}],
+                "content": [{"type": "text", "text": safety.neutralize(f"invalid arguments: {exc}")}],
                 "isError": True,
             })
         except Exception as exc:  # noqa: BLE001 - a tool must answer, not traceback
@@ -450,7 +564,8 @@ def handle(request: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(safe, dict):
             safe["_notice"] = safety.agent_notice()
         text = json.dumps(safe, ensure_ascii=False, indent=2)
-        return _ok(id_, {"content": [{"type": "text", "text": text}]})
+        return _ok(id_, {"content": [{"type": "text", "text": text}],
+                         "isError": payload.get("outcome") == "upstream_failure" if isinstance(payload, dict) else False})
 
     return _err(id_, -32601, f"method not found: {method}")
 
@@ -459,7 +574,17 @@ def serve(stdin=None, stdout=None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     try:
-        for line in stdin:
+        while True:
+            line = stdin.readline(1_048_577)
+            if not line:
+                break
+            if len(line) > 1_048_576:
+                # Discard the rest of a huge frame without allocating it.
+                while line and not line.endswith("\n"):
+                    line = stdin.readline(1_048_577)
+                stdout.write(json.dumps(_err(None, -32600, "request too large")) + "\n")
+                stdout.flush()
+                continue
             line = line.strip()
             if not line:
                 continue
@@ -477,7 +602,7 @@ def serve(stdin=None, stdout=None) -> int:
                 response = handle(request)
             except Exception:  # noqa: BLE001 - never die on one bad request
                 response = _err(request.get("id"), -32603,
-                                "internal error", traceback.format_exc(limit=1))
+                                "internal error")
             if response is not None:
                 stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
                 stdout.flush()

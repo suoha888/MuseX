@@ -1027,6 +1027,22 @@ class TestSpeedAndReliability(unittest.TestCase):
 class DaemonTests(unittest.TestCase):
     """Tests for the zero-config auto-daemon (`xread.daemon`) and `bin/xread`."""
 
+    def setUp(self):
+        # Some sandboxes expose AF_UNIX constants but forbid binding a socket.
+        # Skip only when the OS itself rejects an independent socket probe.
+        import errno
+        import socket
+        if not hasattr(socket, "AF_UNIX"):
+            self.skipTest("AF_UNIX not supported")
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                    sock.bind(os.path.join(tmp, "probe.sock"))
+            except OSError as exc:
+                if exc.errno in (errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT):
+                    self.skipTest(f"AF_UNIX socket bind unavailable: {exc}")
+                raise
+
     @staticmethod
     def _rpc(sock_path: str, payload: dict) -> dict:
         import json as _json
