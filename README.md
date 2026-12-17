@@ -1,9 +1,25 @@
-# xread
+<p align="center">
+  <img src="./assets/banner-en.jpg" alt="MuseX — Read-Only X Skill for Muse" width="100%" />
+</p>
 
-Read-only X (Twitter) for AI agents: full posts, threads, reply sections,
-timelines, fused keyword search, trends, Chinese hot lists, media — and, when
-you supply a credential, **Grok answering questions about X with its cited
-posts resolved**.
+<h1 align="center">MuseX (<code>xread</code>)</h1>
+
+<p align="center">
+  <strong>Read-Only X (Twitter) Skill for Muse — Zero Login, Zero API Key</strong>
+</p>
+
+<p align="center">
+  <strong>English</strong> &nbsp;·&nbsp; <a href="./README_CN.md">简体中文</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://x.com/SUOHA_AI"><img src="https://github.com/suoha888.png?size=40" width="18" height="18" align="absmiddle" alt="SUOHA_AI" /> <strong>@SUOHA_AI</strong></a>
+</p>
+
+---
+
+Read-only X (Twitter) toolkit built for **Muse (MiniMax Code)**: full posts,
+long-form X Articles, threads, reply sections, timelines, 7-source fused keyword
+search, trends, Chinese hot lists, media — and, when you supply a credential,
+**Grok answering questions about X with its cited posts resolved**.
 
 No login, no API key and no paid quota are required for the read path. Every
 capability is built on several independent public sources with field-level
@@ -197,3 +213,7 @@ Docs: [design decisions](docs/DESIGN.md) ·
 [verification log](docs/VERIFICATION.md) ·
 [Grok channel](docs/GROK.md) ·
 [Muse install](docs/MUSE.md)
+
+<p align="center">
+  <a href="https://x.com/SUOHA_AI"><img src="https://github.com/suoha888.png?size=40" width="18" height="18" align="absmiddle" alt="SUOHA_AI" /> <strong>@SUOHA_AI</strong></a>
+</p>
