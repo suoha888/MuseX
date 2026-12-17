@@ -2,7 +2,7 @@
   <img src="./assets/banner-en.jpg" alt="MuseX — Read-Only X Skill for Muse" width="100%" />
 </p>
 
-<h1 align="center">MuseX (<code>xread</code>)</h1>
+<h1 align="center">MuseX</h1>
 
 <p align="center">
   <strong>Read-Only X (Twitter) Skill for Muse — Zero Login, Zero API Key</strong>
@@ -73,7 +73,7 @@ Fourteen tools, same code, same safety layer. `mcp.example.json` is that snippet
 ### As a CLI
 
 ```bash
-git clone https://github.com/suoha888/xread.git && cd xread
+git clone https://github.com/suoha888/MuseX.git && cd MuseX
 python3 -m xread status
 ```
 
@@ -201,12 +201,9 @@ its own stability. Tor circuit rotation is **off unless you run and configure a
 local Tor SOCKS5 proxy**, and whether to use it or the Grok web-session backend
 is your judgement.
 
-## Licence and credits
+## License
 
-MIT — see [`LICENSE`](LICENSE). All code here was written for this project and
-no third-party source is vendored. The public services it reads from at runtime,
-and the terms under which it does not redistribute what it fetches, are listed in
-[`CREDITS.md`](CREDITS.md).
+MIT — see [`LICENSE`](LICENSE). All code in this repository is original, written from scratch with zero third-party source vendored.
 
 Docs: [design decisions](docs/DESIGN.md) ·
 [inventory & audit](docs/INVENTORY.md) ·

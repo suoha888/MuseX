@@ -2,7 +2,7 @@
   <img src="./assets/banner-cn.jpg" alt="MuseX — Muse 专属 X 只读技能" width="100%" />
 </p>
 
-<h1 align="center">MuseX (<code>xread</code>)</h1>
+<h1 align="center">MuseX</h1>
 
 <p align="center">
   <strong>Muse 专属 X (Twitter) 免登录只读技能 · 零 API Key · 原生防注入</strong>
@@ -59,7 +59,7 @@ python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
 ### 作为独立 CLI 使用
 
 ```bash
-git clone https://github.com/suoha888/xread.git && cd xread
+git clone https://github.com/suoha888/MuseX.git && cd MuseX
 python3 -m xread status
 ```
 
@@ -118,9 +118,9 @@ python3 -m xread status
 - **不绕过安全限制**：不破解登录墙、不破解验证码或 PoW 验证、不抓取非公开内容、不做批量高频爬取。
 - **绝不编造**：所有通道均不可达时直接如实报错停止，绝不虚构推文内容或作者数据。
 
-## 协议与文档
+## 开源协议与文档
 
-MIT 协议，详见 [`LICENSE`](LICENSE)；运行时调用的公开服务说明见 [`CREDITS.md`](CREDITS.md)。
+MIT 协议，详见 [`LICENSE`](LICENSE)。本项目全部代码均从零独立编写，未引入任何第三方源码。
 
 延伸文档：[设计说明](docs/DESIGN.md) ·
 [通道清单与审计](docs/INVENTORY.md) ·
