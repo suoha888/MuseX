@@ -81,7 +81,7 @@ def main():
                         "last_24h":sum(r.get("last_24h",0) for r in returned)}
     print(json.dumps({"version":1,"anonymous":True,"queries":list(QUERIES),
                       "summary":summary,"rows":rows,
-                      "limitation":"Coverage, relevance and recall superiority require independently labeled ground truth."},
+                      "limitation":"Coverage and relevance require independently labeled ground truth."},
                      ensure_ascii=False,indent=2))
 
 

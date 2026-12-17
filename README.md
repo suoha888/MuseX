@@ -70,7 +70,6 @@ python3 -m xread watch "AI agents" --window 1h --count 20 --json
 - Media downloads are HTTPS-host-pinned, size-bounded, and never overwrite files.
   A rotating untrusted remote instance directory is no longer auto-contacted.
 - See [release acceptance and repeatable benchmark](docs/ACCEPTANCE_1_2.md).
-  v1.2.0 local regression checks do not establish live recall superiority.
 
 ## Install
 
