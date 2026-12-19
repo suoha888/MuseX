@@ -616,7 +616,7 @@ def search_users(ctx, query, count=20) -> Dict[str, Any]:
                 cursor = nitter_cursor
                 source = "nitter"
                 notes.append("follower counts are not exposed on Nitter user search cards; "
-                             "run `xread profile <handle>` for full stats")
+                             "run `musex profile <handle>` for full stats")
     elif not users and fx_err is not None:
         raise fx_err
 

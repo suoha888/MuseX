@@ -78,8 +78,8 @@ def _store(ctx: Ctx):
 
 
 def _pinned_hosts() -> List[str]:
-    """Hosts pinned by the operator through XREAD_NITTER_HOSTS."""
-    raw = os.environ.get("XREAD_NITTER_HOSTS", "")
+    """Hosts pinned by the operator through MUSEX_NITTER_HOSTS."""
+    raw = os.environ.get("MUSEX_NITTER_HOSTS", "")
     hosts = []
     for item in raw.split(","):
         host = item.strip().lower().strip(".")

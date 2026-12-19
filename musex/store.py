@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any, Dict, Optional
 
-DEFAULT_DIR = os.path.expanduser("~/.xread")
+DEFAULT_DIR = os.path.expanduser("~/.musex")
 DEFAULT_PATH = os.path.join(DEFAULT_DIR, "state.db")
 
 SCHEMA = """
@@ -45,7 +45,7 @@ class Store:
     L1_MAX = 2048
 
     def __init__(self, path: Optional[str] = None):
-        self.path = path or os.environ.get("XREAD_STATE") or DEFAULT_PATH
+        self.path = path or os.environ.get("MUSEX_STATE") or DEFAULT_PATH
         self._lock = threading.RLock()
         self._mem: Dict[str, Any] = {}
         self._l1: Dict[str, Any] = {}

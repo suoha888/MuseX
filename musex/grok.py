@@ -1,11 +1,11 @@
 """Grok channel: ask Grok about X, with the cited posts resolved locally.
 
-Two backends, chosen by ``XREAD_GROK_BACKEND`` (default: whichever is
+Two backends, chosen by ``MUSEX_GROK_BACKEND`` (default: whichever is
 configured, ``xai`` first):
 
 ``xai``
     The official xAI API.  Requires a key, so it is *opt-in by credential*:
-    set ``XREAD_XAI_API_KEY`` (or ``XAI_API_KEY``).  The request calls the
+    set ``MUSEX_XAI_API_KEY`` (or ``XAI_API_KEY``).  The request calls the
     Responses API (``/v1/responses``) with the built-in ``x_search`` tool,
     which is xAI's current documented way to have Grok search X on your
     behalf (the legacy chat-completions ``search_parameters`` field was
@@ -13,8 +13,8 @@ configured, ``xai`` first):
 
 ``session``
     A Grok web session the user is already signed in to.  Requires the
-    ``grok.com`` cookie string (``XREAD_GROK_COOKIES``) or a file holding it
-    (``XREAD_GROK_COOKIE_FILE``).  This calls the same endpoint the web client
+    ``grok.com`` cookie string (``MUSEX_GROK_COOKIES``) or a file holding it
+    (``MUSEX_GROK_COOKIE_FILE``).  This calls the same endpoint the web client
     calls, so it can break without notice; it is marked unverified until a
     real session is supplied.
 
@@ -54,11 +54,11 @@ MAX_PROMPT = 2000
 
 #: Credential variable names, in the order they are consulted.  The values are
 #: never echoed, logged or put in a diagnostic.
-XAI_ENV = ("XREAD_XAI_API_KEY", "XAI_API_KEY")
-COOKIE_ENV = "XREAD_GROK_COOKIES"
-COOKIE_FILE_ENV = "XREAD_GROK_COOKIE_FILE"
-MODEL_ENV = "XREAD_GROK_MODEL"
-BACKEND_ENV = "XREAD_GROK_BACKEND"
+XAI_ENV = ("MUSEX_XAI_API_KEY", "XAI_API_KEY")
+COOKIE_ENV = "MUSEX_GROK_COOKIES"
+COOKIE_FILE_ENV = "MUSEX_GROK_COOKIE_FILE"
+MODEL_ENV = "MUSEX_GROK_MODEL"
+BACKEND_ENV = "MUSEX_GROK_BACKEND"
 
 #: X status links (including x.com/i/status/<id> and x.com/i/web/status/<id>,
 #: which xAI's x_search citations frequently emit).
@@ -141,7 +141,7 @@ def setup_hint() -> str:
     """What the operator must provide, without revealing any value."""
     return (
         "Grok is not configured. Provide ONE of: "
-        "export XREAD_XAI_API_KEY=<your xAI API key> (official API, recommended), or "
+        "export MUSEX_XAI_API_KEY=<your xAI API key> (official API, recommended), or "
         f"export {COOKIE_ENV}='<grok.com cookie string from your own signed-in "
         f"browser>' / export {COOKIE_FILE_ENV}=/path/to/cookies.txt (web session). "
         "Note: the xAI API is paid; the session backend uses your existing Grok login."
@@ -445,7 +445,7 @@ def _ask_session(ctx: Ctx, prompt: str, model: str, timeout: float) -> Dict[str,
         "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"),
     }
-    statsig = _env("XREAD_GROK_STATSIG_ID")
+    statsig = _env("MUSEX_GROK_STATSIG_ID")
     if statsig:
         headers["x-statsig-id"] = statsig
     body = json.dumps(payload).encode("utf-8")
@@ -506,13 +506,13 @@ def probe(ctx: Ctx) -> Dict[str, Any]:
 
     A missing credential is not a failure: the channel is optional, so it is
     reported as skipped instead of DOWN.  For the xAI API backend, ``probe``
-    uses ``GET /v1/models`` so running ``xread status`` checks auth and
+    uses ``GET /v1/models`` so running ``musex status`` checks auth and
     connectivity without spending paid x_search credits.
     """
     which = backend()
     if not which:
         return {"ok": False, "skipped": True,
-                "detail": "not configured (set XREAD_XAI_API_KEY or a Grok session cookie)"}
+                "detail": "not configured (set MUSEX_XAI_API_KEY or a Grok session cookie)"}
     if which == "xai":
         key = xai_key()
         try:
@@ -537,4 +537,4 @@ def probe(ctx: Ctx) -> Dict[str, Any]:
 
     # session backend: avoid opening a real conversation just for a status ping
     return {"ok": True,
-            "detail": f"session cookie configured (model={model_name()}; run `xread grok` to verify live)"}
+            "detail": f"session cookie configured (model={model_name()}; run `musex grok` to verify live)"}

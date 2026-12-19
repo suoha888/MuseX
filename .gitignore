@@ -3,5 +3,5 @@ __pycache__/
 .DS_Store
 *.db
 *.db-journal
-xread-media/
+musex-media/
 .venv/

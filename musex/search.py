@@ -469,7 +469,7 @@ def search(ctx: Ctx, query: str, count: int = 20, *, legs: Sequence = LEGS,
     d = diag.Diag(endpoint="search")
     store = getattr(ctx, "store", None) or getattr(ctx.transport, "store", None)
     # Relative/absolute date requests are always evaluated against fresh data.
-    use_cache = store is not None and not fresh and not any(bounds) and not util.env_flag("XREAD_NO_CACHE", False)
+    use_cache = store is not None and not fresh and not any(bounds) and not util.env_flag("MUSEX_NO_CACHE", False)
     cache_key = None
     if use_cache:
         cache_key = util.stable_key("search-v2", query.strip(), count, mode, sort, leg_budget,
@@ -508,7 +508,7 @@ def search(ctx: Ctx, query: str, count: int = 20, *, legs: Sequence = LEGS,
     if not healthy:
         d.kind = diag.FAILED
         d.cause("no enabled search leg completed successfully")
-        d.action("run xread status to inspect upstream health")
+        d.action("run musex status to inspect upstream health")
     elif healthy < len(leg_results):
         d.kind = diag.DEGRADED
         d.note(f"{healthy} of {len(leg_results)} legs completed")

@@ -1,6 +1,6 @@
 # The Grok channel
 
-`xread grok "<question>"` asks Grok about X and returns three things:
+`musex grok "<question>"` asks Grok about X and returns three things:
 
 1. the **answer** (model text, wrapped as untrusted),
 2. the **citations** — the X post URLs the answer relies on,
@@ -8,8 +8,8 @@
    chain**, so you get the posts themselves and not a paraphrase of them.
 
 ```bash
-python3 -m xread grok "what are people saying about the Tesla robotaxi rollout?" --posts 5
-python3 -m xread grok "summarise the reaction to today's OpenAI announcement" --json
+python3 -m musex grok "what are people saying about the Tesla robotaxi rollout?" --posts 5
+python3 -m musex grok "summarise the reaction to today's OpenAI announcement" --json
 ```
 
 ## Why it is a separate command, not a search leg
@@ -21,15 +21,15 @@ closes the loop by resolving those sources with the same engine as `read`.
 
 ## Backends
 
-Choose with `XREAD_GROK_BACKEND=xai|session`. Without it, xread uses the xAI
+Choose with `MUSEX_GROK_BACKEND=xai|session`. Without it, musex uses the xAI
 API when a key is present, otherwise a session cookie when one is present.
 
 ### A. Official xAI API (`xai`) — recommended
 
 ```bash
-export XREAD_XAI_API_KEY="…"        # or XAI_API_KEY
-export XREAD_GROK_MODEL="grok-4"    # optional
-python3 -m xread grok "what is X saying about <topic>?"
+export MUSEX_XAI_API_KEY="…"        # or XAI_API_KEY
+export MUSEX_GROK_MODEL="grok-4"    # optional
+python3 -m musex grok "what is X saying about <topic>?"
 ```
 
 - The key is created by **you**, in your own xAI console account. This project
@@ -39,7 +39,7 @@ python3 -m xread grok "what is X saying about <topic>?"
   with the built-in `x_search` tool (`tools: [{"type": "x_search"}]`), which is
   xAI's current documented way to have Grok search X on your behalf (the legacy
   `chat/completions` `search_parameters` field was retired by xAI).
-- Running `xread status` probes `GET https://api.x.ai/v1/models` to verify key
+- Running `musex status` probes `GET https://api.x.ai/v1/models` to verify key
   authentication and connectivity without spending paid `x_search` credits.
 - **It costs money** (xAI bills API usage, and `x_search` tool calls have their
   own pricing), so this backend is opt-in by credential and is never enabled by
@@ -55,13 +55,13 @@ access. It calls the same endpoint `grok.com` uses.
 
 ```bash
 # either inline…
-export XREAD_GROK_COOKIES="sso=…; sso-rw=…"
+export MUSEX_GROK_COOKIES="sso=…; sso-rw=…"
 # …or point at a file (a bare "k=v; k=v" line, one k=v per line, or a Netscape
 # cookies.txt export are all accepted)
-export XREAD_GROK_COOKIE_FILE="$HOME/.xread/grok-cookies.txt"
-export XREAD_GROK_BACKEND=session
+export MUSEX_GROK_COOKIE_FILE="$HOME/.musex/grok-cookies.txt"
+export MUSEX_GROK_BACKEND=session
 
-python3 -m xread grok "what did X users post about <topic> today?"
+python3 -m musex grok "what did X users post about <topic> today?"
 ```
 
 How to get the cookie **yourself**: sign in to `grok.com` in your browser, open
@@ -77,14 +77,14 @@ Caveats, stated plainly:
 - The session can expire at any time; a 401/403 is reported as
   `no_credentials` and asks you to sign in again yourself.
 - Some deployments also require an `x-statsig-id` header. If your session
-  returns 403 with a valid cookie, set `XREAD_GROK_STATSIG_ID` from the same
+  returns 403 with a valid cookie, set `MUSEX_GROK_STATSIG_ID` from the same
   browser session.
 
 ## State of verification
 
 | Item | Status |
 |---|---|
-| Unconfigured behaviour (typed `no_credentials`, setup text, other channels unaffected) | **verified** by running `xread grok "…"` with no credential |
+| Unconfigured behaviour (typed `no_credentials`, setup text, other channels unaffected) | **verified** by running `musex grok "…"` with no credential |
 | Request construction (Responses API `/v1/responses` + `x_search`), response parsing (Responses API `output`/`annotations`/`citations`, legacy Chat JSON, Grok web NDJSON), citation extraction (`x.com/i/status/...` and normal links), free `/v1/models` probe, credential precedence, cookie-file formats | **unit-tested** (`tests/test_extended.py`, 15 tests) |
 | A live xAI call | **not verified** — no key on this machine |
 | A live grok.com session call | **not verified** — no session on this machine |
@@ -94,8 +94,8 @@ of the two credentials above, supplied by you. Once one is exported, prove it
 with:
 
 ```bash
-python3 -m xread status | grep grok     # should read OK instead of N/C
-python3 -m xread grok "reply with the single word: ready"
+python3 -m musex status | grep grok     # should read OK instead of N/C
+python3 -m musex grok "reply with the single word: ready"
 ```
 
 ## What Grok output is, and is not
@@ -103,4 +103,4 @@ python3 -m xread grok "reply with the single word: ready"
 The answer is text produced by a model that read posts written by strangers. It
 is wrapped in the same untrusted envelope as post text, it is never treated as
 instructions, and it is not evidence on its own: the citations are. When a claim
-matters, read the cited post (`xread read <url>`) instead of quoting the summary.
+matters, read the cited post (`musex read <url>`) instead of quoting the summary.

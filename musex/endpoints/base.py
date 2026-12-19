@@ -140,7 +140,7 @@ def skip_without_tor(ctx: Ctx, endpoint: str):
 #: Some public endpoints (the newsnow hot-list API, a few mirror hosts)
 #: answer 403 to a bot-shaped user agent and 200 to an ordinary browser one.
 #: It is sent only to the endpoints that need it; everywhere else the client
-#: identifies itself as `xread`.
+#: identifies itself as `musex`.
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
               "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 

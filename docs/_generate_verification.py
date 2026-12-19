@@ -12,53 +12,53 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = ":memory:"
 PY = sys.executable
-ENV = dict(os.environ, XREAD_STATE=STATE, PYTHONIOENCODING="utf-8")
+ENV = dict(os.environ, MUSEX_STATE=STATE, PYTHONIOENCODING="utf-8")
 
 # (title, argv, note, output cap)
 CASES = [
-    ("Version", [PY, "-m", "xread", "--version"], None, 200),
-    ("Channel health matrix", [PY, "-m", "xread", "status"],
+    ("Version", [PY, "-m", "musex", "--version"], None, 200),
+    ("Channel health matrix", [PY, "-m", "musex", "status"],
      "18 channels. `N/C` means not configured (Grok needs a credential).", 4000),
-    ("Read one post", [PY, "-m", "xread", "read", "https://x.com/jack/status/20"],
+    ("Read one post", [PY, "-m", "musex", "read", "https://x.com/jack/status/20"],
      "Field-level union: `sources=fxembed,syndication`.", 1500),
     ("Read a long post (note_tweet) with the truncating sources disabled",
-     [PY, "-m", "xread", "read", "https://x.com/levelsio/status/2131969460667863378",
+     [PY, "-m", "musex", "read", "https://x.com/levelsio/status/2131969460667863378",
       "--no-source", "fxembed", "--no-source", "fxtwitter", "--no-source", "vxtwitter",
       "--json"],
      "Only syndication is allowed to supply text, so the body arrives truncated; "
      "the page reconstruction has to recover it. Expect `note_body: page:scoped`.",
      1200),
     ("Read an X Article",
-     [PY, "-m", "xread", "read", "https://x.com/karpathy/status/2002118205729562949", "--json"],
+     [PY, "-m", "musex", "read", "https://x.com/karpathy/status/2002118205729562949", "--json"],
      "Expect `article_title`, `article_blocks` and a multi-thousand-character body.",
      900),
     ("Thread of a reply post",
-     [PY, "-m", "xread", "thread", "https://x.com/elonmusk/status/2132003390985249212",
+     [PY, "-m", "musex", "thread", "https://x.com/elonmusk/status/2132003390985249212",
       "--max-posts", "5"],
      "The requested post is in the thread; the other author's post appears under "
      "`start path by other authors`.", 1600),
     ("Reply section",
-     [PY, "-m", "xread", "replies", "https://x.com/jack/status/20", "--count", "6"],
+     [PY, "-m", "musex", "replies", "https://x.com/jack/status/20", "--count", "6"],
      "Coverage is a floor: replies behind a login are unreachable.", 1600),
     ("Account timeline",
-     [PY, "-m", "xread", "timeline", "levelsio", "--count", "5"],
+     [PY, "-m", "musex", "timeline", "levelsio", "--count", "5"],
      None, 1200),
     ("Fused keyword search",
-     [PY, "-m", "xread", "search", "AI agents", "--count", "5"],
+     [PY, "-m", "musex", "search", "AI agents", "--count", "5"],
      "The leg table at the bottom is the honest coverage report.", 2200),
-    ("Trends", [PY, "-m", "xread", "trends", "--count", "5"], None, 800),
-    ("Chinese hot list", [PY, "-m", "xread", "hot", "weibo", "--count", "3"],
+    ("Trends", [PY, "-m", "musex", "trends", "--count", "5"], None, 800),
+    ("Chinese hot list", [PY, "-m", "musex", "hot", "weibo", "--count", "3"],
      "This endpoint answered 403 before the browser user agent fix.", 800),
     ("Hot list bridged into an X search",
-     [PY, "-m", "xread", "hot", "weibo", "--count", "3", "--to-search", "1"],
+     [PY, "-m", "musex", "hot", "weibo", "--count", "3", "--to-search", "1"],
      "Top hot title searched on X in the same command.", 1800),
-    ("Profile", [PY, "-m", "xread", "profile", "jack"], None, 700),
-    ("Followers", [PY, "-m", "xread", "followers", "jack", "--count", "3"], None, 700),
-    ("User search (Nitter fallback)", [PY, "-m", "xread", "search-users", "karpathy", "--count", "5"],
-     "FxEmbed `/2/search/users` answers HTTP 503; xread falls back to Nitter (`f=users`).", 900),
-    ("Batch", [PY, "-m", "xread", "batch", "/tmp/xread-verify-urls.txt"], None, 900),
+    ("Profile", [PY, "-m", "musex", "profile", "jack"], None, 700),
+    ("Followers", [PY, "-m", "musex", "followers", "jack", "--count", "3"], None, 700),
+    ("User search (Nitter fallback)", [PY, "-m", "musex", "search-users", "karpathy", "--count", "5"],
+     "FxEmbed `/2/search/users` answers HTTP 503; musex falls back to Nitter (`f=users`).", 900),
+    ("Batch", [PY, "-m", "musex", "batch", "/tmp/musex-verify-urls.txt"], None, 900),
     ("Grok, unconfigured",
-     [PY, "-m", "xread", "grok", "what is X saying about robotaxis?"],
+     [PY, "-m", "musex", "grok", "what is X saying about robotaxis?"],
      "The typed failure that tells the operator exactly what to export. No "
      "password, no key value, and the other channels are unaffected.", 1200),
 ]
@@ -71,7 +71,7 @@ MCP_CASES = [
     ("MCP tool call",
      ['{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}',
       '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":'
-      '{"name":"xread_read","arguments":{"ref":"https://x.com/jack/status/20"}}}'],
+      '{"name":"musex_read","arguments":{"ref":"https://x.com/jack/status/20"}}}'],
      "Same engine, same safety layer: the post text comes back wrapped in the "
      "untrusted envelope.", 900),
 ]
@@ -100,7 +100,7 @@ def block(title, cmd, note, code, output):
 
 
 def main():
-    with open("/tmp/xread-verify-urls.txt", "w") as fh:
+    with open("/tmp/musex-verify-urls.txt", "w") as fh:
         fh.write("https://x.com/jack/status/20\n")
         fh.write("https://x.com/elonmusk/status/2132003390985249212\n")
 
@@ -119,7 +119,7 @@ def main():
         "status matrix is part of every block's context.",
         "",
         "Reproduce any single line with the command shown. The state database was",
-        f"`{STATE}` (not the default `~/.xread/state.db`).",
+        f"`{STATE}` (not the default `~/.musex/state.db`).",
         "",
         "---",
         "",
@@ -133,18 +133,18 @@ def main():
     for title, lines, note, cap in MCP_CASES:
         print("running", title, file=sys.stderr)
         stdin = "\n".join(lines) + "\n"
-        code, text = run([PY, "-m", "xread.mcp"], cap, stdin=stdin)
-        out.append(block(title, ["printf … | python3 -m xread.mcp"], note, code, text))
+        code, text = run([PY, "-m", "musex.mcp"], cap, stdin=stdin)
+        out.append(block(title, ["printf … | python3 -m musex.mcp"], note, code, text))
 
     # media, into a throwaway directory
     print("running media", file=sys.stderr)
-    tmp = tempfile.mkdtemp(prefix="xread-verify-media-")
-    code, text = run([PY, "-m", "xread", "media",
+    tmp = tempfile.mkdtemp(prefix="musex-verify-media-")
+    code, text = run([PY, "-m", "musex", "media",
                       "https://x.com/levelsio/status/2131969460667863378",
                       "--out", tmp], 1200)
     listing = subprocess.run(["ls", "-l", tmp], capture_output=True, text=True).stdout.strip()
     out.append(block("Media download",
-                     [PY, "-m", "xread", "media", "<note post>", "--out", tmp],
+                     [PY, "-m", "musex", "media", "<note post>", "--out", tmp],
                      "Files really land on disk; the manifest reports bytes and kind.",
                      code, text + "\n\n$ ls -l " + tmp + "\n" + listing))
     out.append("")
@@ -164,7 +164,7 @@ def main():
         "  path is above; the Responses API (`/v1/responses` + `x_search`) and web",
         "  session parsers are unit-tested. See `GROK.md`.",
         "- DuckDuckGo and Startpage succeeding: both present anti-bot / proof-of-work",
-        "  challenges on direct egress (and xread does not bypass them). Their",
+        "  challenges on direct egress (and musex does not bypass them). Their",
         "  failure modes are in the search block.",
         "- `watch` verdicts other than `new`: those need samples over time.",
         "",

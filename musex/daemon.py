@@ -1,17 +1,17 @@
-"""Lightweight local Unix-socket daemon for `bin/xread`.
+"""Lightweight local Unix-socket daemon f.
 
 Why this exists:
     Each standalone CLI invocation starts a fresh Python process, drops its
     TLS keep-alive sockets and starts with a cold in-memory L1 cache.  When an
-    agent (or a user in Muse) invokes `bin/xread` repeatedly, keeping a tiny
+    agent (or a user in Muse) invokes `bin/musex` repeatedly, keeping a tiny
     local worker warm on a private Unix domain socket gives CLI calls the same
     persistent keep-alive pool and L1 RAM cache as the MCP server — with zero
     configuration required.
 
 Lifecycle & safety:
-    * Auto-started lazily by `bin/xread` on the first command.
-    * Private socket at `~/.xread/daemon.sock` (dir `0700`, socket `0600`).
-    * Auto-exits cleanly after `XREAD_DAEMON_IDLE` seconds of inactivity
+    * Auto-started lazily by `bin/musex` on the first command.
+    * Private socket at `~/.musex/daemon.sock` (dir `0700`, socket `0600`).
+    * Auto-exits cleanly after `MUSEX_DAEMON_IDLE` seconds of inactivity
       (default 600s / 10 minutes) and unlinks its socket file.
     * Detects code updates via `code_fingerprint()` and retires itself so the
       next call spawns a fresh worker automatically.
@@ -41,8 +41,8 @@ from .store import DEFAULT_DIR
 DEFAULT_IDLE_SECONDS = 600.0
 MAX_REQUEST_BYTES = 1_048_576  # 1 MiB safety cap on incoming JSON line
 
-# Keep in sync with `bin/xread` so both compute the exact same fingerprint
-# without `bin/xread` having to import any `xread` modules on the hot path.
+# Keep in sync with `bin/musex` so both compute the exact same fingerprint
+# without `bin/musex` having to import any `musex` modules on the hot path.
 FINGERPRINT_FILES = (
     "cli.py",
     "daemon.py",
@@ -65,19 +65,19 @@ FINGERPRINT_FILES = (
 # a proxy (e.g. HTTPS_PROXY) still get full daemon acceleration, while
 # changing any of these triggers a clean automatic daemon restart.
 ENV_FINGERPRINT_KEYS = (
-    "XREAD_PROXY",
+    "MUSEX_PROXY",
     "HTTPS_PROXY",
     "https_proxy",
-    "XREAD_TOR",
-    "XREAD_NITTER_HOSTS",
-    "XREAD_SEARXNG_URL",
-    "XREAD_EXA",
-    "XREAD_TRY_DIRECT_CHALLENGED",
+    "MUSEX_TOR",
+    "MUSEX_NITTER_HOSTS",
+    "MUSEX_SEARXNG_URL",
+    "MUSEX_EXA",
+    "MUSEX_TRY_DIRECT_CHALLENGED",
 )
 
 
 def default_socket_path() -> str:
-    env = os.environ.get("XREAD_DAEMON_SOCK", "").strip()
+    env = os.environ.get("MUSEX_DAEMON_SOCK", "").strip()
     if env:
         return os.path.expanduser(env)
     return os.path.join(DEFAULT_DIR, "daemon.sock")
@@ -174,7 +174,7 @@ def _send_json_line(conn: socket.socket, payload: Dict[str, Any]):
 
 
 class DaemonServer:
-    """Concurrent Unix-socket server hosting `xread.cli.main` with shared keep-alive & L1 cache."""
+    """Concurrent Unix-socket server hosting `musex.cli.main` with shared keep-alive & L1 cache."""
 
     def __init__(
         self,
@@ -186,7 +186,7 @@ class DaemonServer:
         self.sock_path = sock_path or default_socket_path()
         if idle_timeout is None:
             try:
-                idle_timeout = float(os.environ.get("XREAD_DAEMON_IDLE", DEFAULT_IDLE_SECONDS))
+                idle_timeout = float(os.environ.get("MUSEX_DAEMON_IDLE", DEFAULT_IDLE_SECONDS))
             except ValueError:
                 idle_timeout = DEFAULT_IDLE_SECONDS
         self.idle_timeout = max(0.05, idle_timeout)
@@ -301,7 +301,7 @@ class DaemonServer:
                 err_buf.write(str(code) + "\n")
                 rc = 1
         except Exception as exc:  # noqa: BLE001 - isolate daemon from per-request crashes
-            err_buf.write(f"[xread daemon] internal error: {type(exc).__name__}: {exc}\n")
+            err_buf.write(f"[musex daemon] internal error: {type(exc).__name__}: {exc}\n")
             rc = 1
         finally:
             self._tl_stdout.clear_buffer()
@@ -343,7 +343,7 @@ class DaemonServer:
                 _send_json_line(conn, {
                     "rc": 2,
                     "stdout": "",
-                    "stderr": "[xread daemon] invalid request argv\n",
+                    "stderr": "[musex daemon] invalid request argv\n",
                     "daemon": True,
                 })
                 return

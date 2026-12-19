@@ -12,7 +12,7 @@ Design notes:
   the content before wrapping.
 * Fence characters inside content are escaped, so content cannot close a code
   fence and start a new Markdown block.
-* Structural markers that the program itself emits (``[xread]`` prefixes,
+* Structural markers that the program itself emits (``[MuseX]`` prefixes,
   section headings) are neutralised inside content, so content cannot imitate
   the program's own voice.
 """
@@ -32,7 +32,7 @@ MAX_URL_CHARS = 500
 
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 _TAG_RE = re.compile(r"</?\s*untrusted[^>]*>", re.I)
-_MARKER_RE = re.compile(r"(?m)^(\s*)\[(xread)\]", re.I)
+_MARKER_RE = re.compile(r"(?m)^(\s*)\[(musex)\]", re.I)
 
 
 def strip_control(text: str) -> str:

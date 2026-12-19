@@ -13,14 +13,14 @@ The source with the best body usually reports the fewest fields; the source with
 the full metric set often truncates. Taking the first answer therefore throws
 data away.
 
-xread asks the complementary sources and unions per field, recording which
+musex asks the complementary sources and unions per field, recording which
 source supplied each one:
 
 ```json
 "sources": {"text": "syndication", "note_body": "page:scoped", "views": "fxembed"}
 ```
 
-Rules, in `xread/model.py`:
+Rules, in `musex/model.py`:
 
 - long text: the longest wins, never overwritten by a shorter one;
 - scalar metrics: gaps filled, existing values kept;
@@ -61,7 +61,7 @@ and reports "could not recover the full note text" on a page that contains the
 whole body. `article.js_unescape` unwraps one JavaScript layer first, then the
 strict scan works.
 
-Article reconstruction (`xread/article.py`):
+Article reconstruction (`musex/article.py`):
 
 - every `content_state` on the page is collected and scored against the title
   and post id, instead of taking the first one (a quoted article adds another);
@@ -83,7 +83,7 @@ Merging legs into fixed priority buckets ranks a result by *where it came from*.
 A weak hit from the top bucket then outranks a strong hit from any other one, and
 a non-English query has no ordering signal at all.
 
-xread fuses instead (`xread/search.py`):
+musex fuses instead (`musex/search.py`):
 
 ```
 score = 1.00·RRF + 0.90·text match + 0.40·exp(-Δt/48h) + 0.50·log10(1+engagement)
@@ -116,13 +116,13 @@ this was fixed.
 ## 6. Every external byte passes a safety layer
 
 Fetched text is attacker-controlled and goes straight into a model's context.
-`xread/safety.py`:
+`musex/safety.py`:
 
 - the wrapper tag carries a **random per-process nonce**; the content cannot
   close it, and any occurrence of the nonce inside the content is stripped;
 - the Markdown fence grows past the longest backtick run in the content, so the
   content cannot close the fence either;
-- lines that mimic the program's own `[xread]` marker are quoted, so fetched text
+- lines that mimic the program's own `[MuseX]` marker are quoted, so fetched text
   cannot impersonate tool output;
 - `--raw` exists for debugging, and is documented as unsafe for agent input.
 
@@ -138,7 +138,7 @@ Every command returns the same diagnostic envelope and never a traceback:
 {"kind": "upstream_changed", "endpoint": "syndication",
  "attempts": [{"endpoint": "syndication", "kind": "upstream_changed", "latency_ms": 182}],
  "likely_causes": ["the upstream endpoint changed shape, path or field names"],
- "next_actions": ["run `xread status` to see which endpoints still parse"]}
+ "next_actions": ["run `musex status` to see which endpoints still parse"]}
 ```
 
 A model can read that and act; it cannot act on a stack trace.
@@ -149,7 +149,7 @@ must never be reported as a total.
 
 ## 8. Transport: one policy stack, optional egress
 
-`xread/transport.py` keeps one connection per (scheme, host, port, egress,
+`musex/transport.py` keeps one connection per (scheme, host, port, egress,
 circuit), applies a redirect policy (same host by default, explicit extra hosts
 where an endpoint has moved), caps body size, honours `Retry-After`, backs off
 with jitter, and parks an endpoint after repeated failures.
@@ -166,10 +166,10 @@ Two decisions worth keeping:
 
 ## 9. Three delivery surfaces, one engine
 
-- **CLI** (`python3 -m xread`) for scripts and for an agent's shell.
+- **CLI** (`python3 -m musex`) for scripts and for an agent's shell.
 - **Skill** (`SKILL.md`) so a conversation can pick it up; routing rules live in
   the skill body, not in the code.
-- **MCP server** (`python3 -m xread.mcp`) for hosts that speak the protocol.
+- **MCP server** (`python3 -m musex.mcp`) for hosts that speak the protocol.
 
 All three call the same modules, so a fix or a new channel lands in all of them.
 The MCP server is stdlib-only newline-delimited JSON-RPC, and it applies the same
@@ -194,7 +194,7 @@ credential.
 
 ## 11. Parsers are pure functions; health is measured
 
-`xread/parsers*.py` and `xread/endpoints/*` take bytes in and return structs out,
+`musex/parsers*.py` and `musex/endpoints/*` take bytes in and return structs out,
 with no globals and no I/O, so upstream fixture tests are cheap. 120 unit tests
 run without network.
 

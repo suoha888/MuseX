@@ -47,7 +47,7 @@ def tls_context() -> ssl.SSLContext:
 
 def tor_address() -> Optional[Tuple[str, int]]:
     """Return the SOCKS5 endpoint for Tor, or None when unavailable."""
-    raw = os.environ.get("XREAD_TOR", "127.0.0.1:9050").strip()
+    raw = os.environ.get("MUSEX_TOR", "127.0.0.1:9050").strip()
     if not raw or raw.lower() in ("0", "off", "none", "false"):
         return None
     host, _, port = raw.rpartition(":")
@@ -91,7 +91,7 @@ def tor_reachable(timeout: float = 1.5) -> bool:
 
 
 def env_proxy() -> Optional[Tuple[str, int]]:
-    for name in ("XREAD_PROXY", "HTTPS_PROXY", "https_proxy"):
+    for name in ("MUSEX_PROXY", "HTTPS_PROXY", "https_proxy"):
         raw = os.environ.get(name, "").strip()
         if not raw:
             continue
@@ -293,7 +293,7 @@ class TransportError(Exception):
 
 class Transport:
     def __init__(self, store: Optional[Store] = None, budget: Optional[Budget] = None,
-                 user_agent: str = "xread/1.0 (+read-only)"):
+                 user_agent: str = "musex/1.0 (+read-only)"):
         self.store = store or default_store()
         self.budget = budget
         self.ua = user_agent

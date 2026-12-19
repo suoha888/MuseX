@@ -2,7 +2,7 @@
   "mcpServers": {
     "MuseX": {
       "command": "python3",
-      "args": ["-m", "xread.mcp"],
+      "args": ["-m", "musex.mcp"],
       "cwd": "/absolute/path/to/MuseX"
     }
   }

@@ -160,7 +160,7 @@ def explain(kind: str, endpoint: str) -> Dict[str, List[str]]:
         UPSTREAM_CHANGED: (
             ["the upstream endpoint changed shape, path or field names",
              "the endpoint may have been retired by the platform"],
-            ["run `xread status` to see which endpoints still parse",
+            ["run `musex status` to see which endpoints still parse",
              "fall back to another source for the same capability",
              "report the attempt list above; it carries host, status and latency"],
         ),
@@ -168,7 +168,7 @@ def explain(kind: str, endpoint: str) -> Dict[str, List[str]]:
             ["the endpoint throttles by exit IP or by key",
              "too many parallel legs hit the same host"],
             ["wait for the Retry-After window and retry once",
-             "switch Tor circuit (set XREAD_TOR) to get a different exit",
+             "switch Tor circuit (set MUSEX_TOR) to get a different exit",
              "narrow the query or lower --count"],
         ),
         BLOCKED: (
@@ -187,7 +187,7 @@ def explain(kind: str, endpoint: str) -> Dict[str, List[str]]:
         NETWORK: (
             ["DNS, TLS or socket failure",
              "no egress from this environment, or the proxy is down"],
-            ["check XREAD_TOR / HTTPS_PROXY settings",
+            ["check MUSEX_TOR / HTTPS_PROXY settings",
              "retry once; if it persists the network path is the problem"],
         ),
         BUDGET: (

@@ -21,14 +21,14 @@
 **只读链路全程免登录、零 API Key、零付费额度**。每一项能力均基于多个独立公开数据源做字段级并行合并——单个数据源失效只会轻微影响指标完整度，不会导致命令中断。
 
 ```bash
-python3 -m xread status                        # 先检查各通道实时健康状态
-python3 -m xread read https://x.com/jack/status/20
-python3 -m xread search "AI agents" --count 20
-python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
+python3 -m musex status                        # 先检查各通道实时健康状态
+python3 -m musex read https://x.com/jack/status/20
+python3 -m musex search "AI agents" --count 20
+python3 -m musex grok "what is X saying about the robotaxi rollout?" --posts 5
 ```
 
 仅依赖 **Python 3.8+ 标准库**，零第三方依赖、无需编译、无需手动配置守护进程。
-通过 `bin/xread` 调用时会自动复用轻量级本地 Unix Socket 常驻进程（`~/.xread/daemon.sock`），在多次 CLI 调用之间保持 L1 内存缓存与 TLS 长连接复用，闲置 10 分钟后自动退出（设置 `XREAD_NO_DAEMON=1` 可关闭）。
+通过 `bin/musex` 调用时会自动复用轻量级本地 Unix Socket 常驻进程（`~/.musex/daemon.sock`），在多次 CLI 调用之间保持 L1 内存缓存与 TLS 长连接复用，闲置 10 分钟后自动退出（设置 `MUSEX_NO_DAEMON=1` 可关闭）。
 
 **v1.1.0 历史实测（2026-12-13）**（macOS 26.5，Python 3.9.6，无 Tor，普通住宅网络）。实测覆盖项、已知问题与修复记录详见 [`docs/INVENTORY.md`](docs/INVENTORY.md) 与 [`docs/VERIFICATION.md`](docs/VERIFICATION.md)。
 
@@ -39,11 +39,11 @@ python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
 核心只读链路不要求 X 账号、Cookie、API Key 或付费回退；Grok 继续作为单独、显式选择的可选能力，不参与默认搜索。
 
 ```bash
-python3 -m xread search "AI agents" --mode fast --count 10
-python3 -m xread search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
-python3 -m xread search "人工智能" --lang zh --min-views 1000 --fresh --json
-python3 -m xread search "AI" --from OpenAI --exclude-replies --has-media --json
-python3 -m xread watch "AI agents" --window 1h --count 20 --json
+python3 -m musex search "AI agents" --mode fast --count 10
+python3 -m musex search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
+python3 -m musex search "人工智能" --lang zh --min-views 1000 --fresh --json
+python3 -m musex search "AI" --from OpenAI --exclude-replies --has-media --json
+python3 -m musex watch "AI agents" --window 1h --count 20 --json
 ```
 
 - 三档速度/覆盖模式：Fast 快速返回，Balanced 平衡，Deep 在预算内等待所有通道并尝试补全候选。
@@ -65,24 +65,23 @@ python3 -m xread watch "AI agents" --window 1h --count 20 --json
 ```
 
 安装后新开对话即可通过 `SKILL.md` 自动加载，技能名称为 **`MuseX`**。在 TUI 中输入 `/skills`（或查看对话中的 `<available_skills>`）可确认 `MuseX` 已生效。
-在任意工作目录下均可通过 `~/.minimax/skills/MuseX/bin/musex <command>` 调用（兼容 `bin/xread` 或 `python3 ~/.minimax/skills/MuseX/xread/__main__.py <command>`）。
+在任意工作目录下均可通过 `~/.minimax/skills/MuseX/bin/musex <command>` 调用（或 `python3 ~/.minimax/skills/MuseX/musex/__main__.py <command>`）。
 更多安装细节（含旧版 `~/workspace/custom-skills/` 目录结构）见 [`docs/MUSE.md`](docs/MUSE.md)。
 
 ### 作为 MCP Server 使用
 
 ```json
-{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "xread.mcp"],
+{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "musex.mcp"],
                           "cwd": "/absolute/path/to/MuseX"}}}
 ```
 
 内置 16 个 MCP 工具，与 CLI 共享同一套核心逻辑与安全隔离层，配置模板见 `mcp.example.json`。
-（为保证已有脚本兼容性，底层 Python 模块名 `xread`、环境变量 `XREAD_*` 及 MCP 工具前缀 `xread_*` 维持不变。）
 
 ### 作为独立 CLI 使用
 
 ```bash
 git clone https://github.com/suoha888/MuseX.git && cd MuseX
-python3 -m xread status
+python3 -m musex status
 ```
 
 ## 核心命令一览
@@ -101,7 +100,7 @@ python3 -m xread status
 | 批量读取 | `batch urls.txt [--fast]` | Keep-Alive 连接池并发拉取 |
 | 媒体下载 | `media <url\|id> --out DIR` | 优先原图/原视频（上限 80 MB）；无视频流地址时明确标注封面帧 |
 | **Grok 通道** | `grok "<question>" --posts N` | 可选插件：支持 xAI Responses API（`x_search`）或个人 Grok 会话，详见 [`docs/GROK.md`](docs/GROK.md) |
-| MCP 服务 | `mcp`（或 `python3 -m xread.mcp`） | stdio JSON-RPC，16 个工具 |
+| MCP 服务 | `mcp`（或 `python3 -m musex.mcp`） | stdio JSON-RPC，16 个工具 |
 | 通道体检 | `status` | 探测所有数据源，输出解析成功率与熔断状态 |
 
 全局参数：`--json`、`--budget SECONDS`、`--no-leg NAME`、`--no-source NAME`、`--concurrency N`、`--raw`（跳过安全防注入包裹，**切勿用于 Agent 输入**）。
@@ -119,20 +118,20 @@ python3 -m xread status
 
 | 环境变量 | 作用 |
 |---|---|
-| `XREAD_XAI_API_KEY` / `XAI_API_KEY` | 通过 xAI 官方 API 启用 Grok 通道（付费） |
-| `XREAD_GROK_COOKIES` / `XREAD_GROK_COOKIE_FILE` | 通过你自己的 grok.com 登录会话启用 Grok 通道 |
-| `XREAD_GROK_BACKEND` | 指定 `xai` 或 `session`（默认自动选择已配置项） |
-| `XREAD_GROK_MODEL` | 自定义 Grok 模型名 |
-| `XREAD_TOR` | SOCKS5 地址（默认 `127.0.0.1:9050`），**可选**；端口不可达时自动直连 |
-| `XREAD_PROXY` / `HTTPS_PROXY` | 常规 HTTP/HTTPS 代理 |
-| `XREAD_STATE` | 状态数据库路径（默认 `~/.xread/state.db`，存储缓存与通道健康记录） |
-| `XREAD_NITTER_HOSTS` | 自定义 Nitter 实例列表 |
-| `XREAD_SEARXNG_URL` | 本地 SearXNG 地址（默认探测 `127.0.0.1:8888`） |
-| `XREAD_EXA` | 设为 `0` 关闭 Exa 搜索通道 |
-| `XREAD_NO_DAEMON` | 设为 `1` 关闭 `bin/xread` 的本地常驻缓存进程 |
-| `XREAD_DAEMON_IDLE` | 守护进程闲置自动退出秒数（默认 `600`） |
+| `MUSEX_XAI_API_KEY` / `XAI_API_KEY` | 通过 xAI 官方 API 启用 Grok 通道（付费） |
+| `MUSEX_GROK_COOKIES` / `MUSEX_GROK_COOKIE_FILE` | 通过你自己的 grok.com 登录会话启用 Grok 通道 |
+| `MUSEX_GROK_BACKEND` | 指定 `xai` 或 `session`（默认自动选择已配置项） |
+| `MUSEX_GROK_MODEL` | 自定义 Grok 模型名 |
+| `MUSEX_TOR` | SOCKS5 地址（默认 `127.0.0.1:9050`），**可选**；端口不可达时自动直连 |
+| `MUSEX_PROXY` / `HTTPS_PROXY` | 常规 HTTP/HTTPS 代理 |
+| `MUSEX_STATE` | 状态数据库路径（默认 `~/.musex/state.db`，存储缓存与通道健康记录） |
+| `MUSEX_NITTER_HOSTS` | 自定义 Nitter 实例列表 |
+| `MUSEX_SEARXNG_URL` | 本地 SearXNG 地址（默认探测 `127.0.0.1:8888`） |
+| `MUSEX_EXA` | 设为 `0` 关闭 Exa 搜索通道 |
+| `MUSEX_NO_DAEMON` | 设为 `1` 关闭 `bin/musex` 的本地常驻缓存进程 |
+| `MUSEX_DAEMON_IDLE` | 守护进程闲置自动退出秒数（默认 `600`） |
 
-运行 `python3 -m xread status` 可随时查看当前环境下哪些通道在线。
+运行 `python3 -m musex status` 可随时查看当前环境下哪些通道在线。
 
 ## 边界与合规声明
 

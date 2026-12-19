@@ -8,9 +8,9 @@ import os
 import tempfile
 import unittest
 
-from xread import article, diag, grok, media, mcp, parsers, transport
-from xread.model import Post
-from xread.store import Store
+from musex import article, diag, grok, media, mcp, parsers, transport
+from musex.model import Post
+from musex.store import Store
 
 
 # --------------------------------------------------------------------- helpers
@@ -19,8 +19,8 @@ from xread.store import Store
 class _Env:
     """Set env vars for one test and restore them afterwards."""
 
-    KEYS = ("XREAD_XAI_API_KEY", "XAI_API_KEY", "XREAD_GROK_COOKIES",
-            "XREAD_GROK_COOKIE_FILE", "XREAD_GROK_BACKEND", "XREAD_GROK_MODEL")
+    KEYS = ("MUSEX_XAI_API_KEY", "XAI_API_KEY", "MUSEX_GROK_COOKIES",
+            "MUSEX_GROK_COOKIE_FILE", "MUSEX_GROK_BACKEND", "MUSEX_GROK_MODEL")
 
     def __init__(self, **values):
         self.values = values
@@ -275,14 +275,14 @@ class TestGrokCredentials(unittest.TestCase):
             self.assertFalse(grok.probe(None)["ok"])
 
     def test_xai_key_selects_the_api_backend(self):
-        with _Env(XREAD_XAI_API_KEY="test-key-not-real"):
+        with _Env(MUSEX_XAI_API_KEY="test-key-not-real"):
             self.assertEqual(grok.backend(), "xai")
             self.assertEqual(grok.model_name(), grok.XAI_DEFAULT_MODEL)
 
     def test_an_explicit_backend_is_honoured(self):
-        with _Env(XREAD_XAI_API_KEY="k", XREAD_GROK_BACKEND="session"):
+        with _Env(MUSEX_XAI_API_KEY="k", MUSEX_GROK_BACKEND="session"):
             self.assertIsNone(grok.backend())          # no cookie yet
-        with _Env(XREAD_GROK_COOKIES="a=1; b=2", XREAD_GROK_BACKEND="session"):
+        with _Env(MUSEX_GROK_COOKIES="a=1; b=2", MUSEX_GROK_BACKEND="session"):
             self.assertEqual(grok.backend(), "session")
 
     def test_cookie_file_formats(self):
@@ -294,20 +294,20 @@ class TestGrokCredentials(unittest.TestCase):
             with open(netscape, "w") as fh:
                 fh.write("# Netscape HTTP Cookie File\n")
                 fh.write(".grok.com\tTRUE\t/\tTRUE\t0\tsso\tabc\n")
-            with _Env(XREAD_GROK_COOKIE_FILE=inline):
+            with _Env(MUSEX_GROK_COOKIE_FILE=inline):
                 self.assertEqual(grok.grok_cookie(), "sso=abc; sso-rw=def")
-            with _Env(XREAD_GROK_COOKIE_FILE=netscape):
+            with _Env(MUSEX_GROK_COOKIE_FILE=netscape):
                 self.assertEqual(grok.grok_cookie(), "sso=abc")
 
     def test_the_hint_names_variables_but_never_a_value(self):
-        with _Env(XREAD_XAI_API_KEY="super-secret-value"):
+        with _Env(MUSEX_XAI_API_KEY="super-secret-value"):
             hint = grok.setup_hint()
-        self.assertIn("XREAD_XAI_API_KEY", hint)
+        self.assertIn("MUSEX_XAI_API_KEY", hint)
         self.assertNotIn("super-secret-value", hint)
 
     def test_no_credentials_is_a_typed_failure(self):
         with _Env():
-            from xread.endpoints.base import EndpointError
+            from musex.endpoints.base import EndpointError
             with self.assertRaises(EndpointError) as ctx:
                 grok.ask(None, "anything")
         self.assertEqual(ctx.exception.kind, diag.NO_CREDENTIALS)
@@ -363,8 +363,8 @@ class TestMcpProtocol(unittest.TestCase):
         self.assertEqual(init["result"]["serverInfo"]["name"], "MuseX")
         listed = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = {t["name"] for t in listed["result"]["tools"]}
-        self.assertIn("xread_read", names)
-        self.assertIn("xread_grok", names)
+        self.assertIn("musex_read", names)
+        self.assertIn("musex_grok", names)
         for tool in listed["result"]["tools"]:
             self.assertTrue(tool["description"])
             self.assertEqual(tool["inputSchema"]["type"], "object")
@@ -384,7 +384,7 @@ class TestMcpProtocol(unittest.TestCase):
 
     def test_bad_arguments_do_not_traceback(self):
         out = mcp.handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                          "params": {"name": "xread_read", "arguments": {"ref": "not a link"}}})
+                          "params": {"name": "musex_read", "arguments": {"ref": "not a link"}}})
         self.assertTrue(out["result"]["isError"])
         self.assertIn("invalid arguments", out["result"]["content"][0]["text"])
 
@@ -409,8 +409,8 @@ if __name__ == "__main__":
 class TestProfileFallback(unittest.TestCase):
     def test_profile_is_derived_from_the_timeline_when_the_route_404s(self):
         from unittest import mock
-        from xread.endpoints import profile as profile_mod
-        from xread.endpoints.base import EndpointError
+        from musex.endpoints import profile as profile_mod
+        from musex.endpoints.base import EndpointError
 
         timeline_payload = {"code": 200, "results": [
             {"id": "1", "author": {"screen_name": "jack", "name": "jack",
@@ -474,7 +474,7 @@ NITTER_USERS_HTML = """
 
 class TestNitterUserSearch(unittest.TestCase):
     def test_parses_users_and_filters_reserved_and_dupes(self):
-        from xread import parsers_search
+        from musex import parsers_search
 
         users = parsers_search.parse_nitter_users(NITTER_USERS_HTML)
         self.assertEqual(len(users), 1)
@@ -486,8 +486,8 @@ class TestNitterUserSearch(unittest.TestCase):
 
     def test_search_users_falls_back_to_nitter_on_503(self):
         from unittest import mock
-        from xread.endpoints import nitter as nitter_ep, profile as profile_mod
-        from xread.endpoints.base import EndpointError
+        from musex.endpoints import nitter as nitter_ep, profile as profile_mod
+        from musex.endpoints.base import EndpointError
 
         ctx = mock.Mock()
         ctx.enabled.return_value = True
@@ -512,8 +512,8 @@ class TestNitterUserSearch(unittest.TestCase):
 
     def test_search_users_raises_when_both_sources_fail(self):
         from unittest import mock
-        from xread.endpoints import nitter as nitter_ep, profile as profile_mod
-        from xread.endpoints.base import EndpointError
+        from musex.endpoints import nitter as nitter_ep, profile as profile_mod
+        from musex.endpoints.base import EndpointError
 
         ctx = mock.Mock()
         ctx.enabled.return_value = True
@@ -589,7 +589,7 @@ class TestGrokResponsesApi(unittest.TestCase):
         ctx.store = _store()
         ctx.transport.request.side_effect = fake_request
 
-        with _Env(XREAD_XAI_API_KEY="test-key"):
+        with _Env(MUSEX_XAI_API_KEY="test-key"):
             out = grok.ask(ctx, "what is X saying?", limit_posts=0)
 
         self.assertEqual(captured["url"], "https://api.x.ai/v1/responses")
@@ -611,7 +611,7 @@ class TestGrokResponsesApi(unittest.TestCase):
         ctx.slice.return_value = 10.0
         ctx.transport.get.side_effect = fake_get
 
-        with _Env(XREAD_XAI_API_KEY="test-key"):
+        with _Env(MUSEX_XAI_API_KEY="test-key"):
             res = grok.probe(ctx)
 
         self.assertTrue(res["ok"])
@@ -624,8 +624,8 @@ class TestGrokResponsesApi(unittest.TestCase):
 class TestSearchLegsCompliance(unittest.TestCase):
     def test_startpage_skips_fast_without_tor_and_blocks_without_solving_when_forced(self):
         from unittest import mock
-        from xread.endpoints import startpage
-        from xread.endpoints.base import EndpointError
+        from musex.endpoints import startpage
+        from musex.endpoints.base import EndpointError
 
         calls = []
 
@@ -647,8 +647,8 @@ class TestSearchLegsCompliance(unittest.TestCase):
             self.assertEqual(err_skip.exception.kind, diag.BLOCKED)
             self.assertEqual(len(calls), 0)
 
-            # With XREAD_TRY_DIRECT_CHALLENGED=1: 1 direct call, no PoW solve
-            with mock.patch.dict(os.environ, {"XREAD_TRY_DIRECT_CHALLENGED": "1"}):
+            # With MUSEX_TRY_DIRECT_CHALLENGED=1: 1 direct call, no PoW solve
+            with mock.patch.dict(os.environ, {"MUSEX_TRY_DIRECT_CHALLENGED": "1"}):
                 with self.assertRaises(EndpointError) as err:
                     startpage.search(ctx, "openai", 5)
             probe_res = startpage.probe(ctx)
@@ -660,8 +660,8 @@ class TestSearchLegsCompliance(unittest.TestCase):
 
     def test_ddg_skips_fast_without_tor_and_fails_fast_when_forced(self):
         from unittest import mock
-        from xread.endpoints import ddg
-        from xread.endpoints.base import EndpointError
+        from musex.endpoints import ddg
+        from musex.endpoints.base import EndpointError
 
         calls = []
 
@@ -682,7 +682,7 @@ class TestSearchLegsCompliance(unittest.TestCase):
             self.assertEqual(err_skip.exception.kind, diag.BLOCKED)
             self.assertEqual(len(calls), 0)
 
-            with mock.patch.dict(os.environ, {"XREAD_TRY_DIRECT_CHALLENGED": "1"}):
+            with mock.patch.dict(os.environ, {"MUSEX_TRY_DIRECT_CHALLENGED": "1"}):
                 with self.assertRaises(EndpointError) as err:
                     ddg.search(ctx, "openai", 5)
 
@@ -709,7 +709,7 @@ class TestStorePruneAndTimeline(unittest.TestCase):
 
     def test_timeline_pages_past_replies_when_include_replies_false(self):
         from unittest import mock
-        from xread.endpoints import profile as profile_mod
+        from musex.endpoints import profile as profile_mod
 
         pages = [
             ([{"id": "10", "text": "r1", "replying_to_status_id": "1"},
@@ -734,17 +734,17 @@ class TestStorePruneAndTimeline(unittest.TestCase):
 class TestMcpExtended(unittest.TestCase):
     def test_new_tools_registered_and_read_error_handled(self):
         from unittest import mock
-        from xread.read import ReadError
+        from musex.read import ReadError
 
         listed = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         names = {t["name"] for t in listed["result"]["tools"]}
-        for required in ("xread_search_users", "xread_followers", "xread_following", "xread_status"):
+        for required in ("musex_search_users", "musex_followers", "musex_following", "musex_status"):
             self.assertIn(required, names)
 
         env = diag.failure("read", diag.NOT_FOUND, "missing")
-        with mock.patch("xread.read.fetch_post", side_effect=ReadError(env)):
+        with mock.patch("musex.read.fetch_post", side_effect=ReadError(env)):
             out = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                              "params": {"name": "xread_read", "arguments": {"ref": "20"}}})
+                              "params": {"name": "musex_read", "arguments": {"ref": "20"}}})
         self.assertTrue(out["result"]["isError"])
         body = json.loads(out["result"]["content"][0]["text"])
         self.assertEqual(body["error"]["kind"], diag.NOT_FOUND)
@@ -753,10 +753,10 @@ class TestMcpExtended(unittest.TestCase):
         from unittest import mock
 
         fake_post = Post(id="20", author="jack", text="hello")
-        with mock.patch("xread.read.fetch_post", return_value=fake_post), \
-                mock.patch("xread.read.complete_post", return_value=fake_post):
+        with mock.patch("musex.read.fetch_post", return_value=fake_post), \
+                mock.patch("musex.read.complete_post", return_value=fake_post):
             out = mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                              "params": {"name": "xread_read", "arguments": {"ref": "20"}}})
+                              "params": {"name": "musex_read", "arguments": {"ref": "20"}}})
         self.assertFalse(out["result"].get("isError", False))
         body = json.loads(out["result"]["content"][0]["text"])
         self.assertIn("_notice", body)
@@ -770,24 +770,24 @@ class TestLauncherAndTorOff(unittest.TestCase):
 
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for cmd in ([os.path.join(repo, "bin", "musex"), "--version"],
-                    [os.path.join(repo, "bin", "xread"), "--version"],
-                    [sys.executable, os.path.join(repo, "xread", "__main__.py"), "--version"]):
+                    [os.path.join(repo, "bin", "musex"), "--version"],
+                    [sys.executable, os.path.join(repo, "musex", "__main__.py"), "--version"]):
             proc = subprocess.run(cmd, cwd="/", capture_output=True, text=True, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("MuseX", proc.stdout)
 
     def test_tor_off_reports_not_configured(self):
-        from xread.transport import tor_address
+        from musex.transport import tor_address
 
-        saved = os.environ.get("XREAD_TOR")
+        saved = os.environ.get("MUSEX_TOR")
         try:
-            os.environ["XREAD_TOR"] = "0"
+            os.environ["MUSEX_TOR"] = "0"
             self.assertIsNone(tor_address())
         finally:
             if saved is None:
-                os.environ.pop("XREAD_TOR", None)
+                os.environ.pop("MUSEX_TOR", None)
             else:
-                os.environ["XREAD_TOR"] = saved
+                os.environ["MUSEX_TOR"] = saved
 
 
 class TestQualityFixes(unittest.TestCase):
@@ -830,7 +830,7 @@ class TestQualityFixes(unittest.TestCase):
 
     def test_timeline_drops_other_users_context_but_keeps_reposts(self):
         from unittest import mock
-        from xread.endpoints import profile as profile_mod
+        from musex.endpoints import profile as profile_mod
 
         rows = [
             {"id": "10", "author": {"screen_name": "levelsio"}, "text": "own post"},
@@ -847,7 +847,7 @@ class TestQualityFixes(unittest.TestCase):
         self.assertEqual([p.id for p in out["posts"]], ["10", "13"])
 
     def test_search_sort_profiles_and_low_signal_dampening(self):
-        from xread import search as search_mod
+        from musex import search as search_mod
 
         now = 1_800_000_000.0
         spam = Post(id="1", author="spammer", text="DeepSeek launch",
@@ -868,7 +868,7 @@ class TestQualityFixes(unittest.TestCase):
 
 class TestSpeedAndReliability(unittest.TestCase):
     def test_parse_ref_accepts_article_urls_and_normalizes_i_status(self):
-        from xread import util
+        from musex import util
 
         self.assertEqual(
             util.parse_ref("https://x.com/HeyZaraKhan/article/2068252091861074139"),
@@ -880,7 +880,7 @@ class TestSpeedAndReliability(unittest.TestCase):
         )
 
     def test_search_users_failures_do_not_trip_profile_or_timeline_circuits(self):
-        from xread.endpoints import profile as profile_mod
+        from musex.endpoints import profile as profile_mod
 
         st = _store()
         for _ in range(6):
@@ -893,8 +893,8 @@ class TestSpeedAndReliability(unittest.TestCase):
     def test_search_caches_non_empty_results_and_skips_straggler(self):
         import time as _time
         from unittest import mock
-        from xread import search as search_mod
-        from xread.endpoints.base import Ctx
+        from musex import search as search_mod
+        from musex.endpoints.base import Ctx
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)
@@ -930,8 +930,8 @@ class TestSpeedAndReliability(unittest.TestCase):
 
     def test_nitter_uses_short_ttl_for_failed_probes(self):
         from unittest import mock
-        from xread.endpoints import nitter
-        from xread.endpoints.base import Ctx
+        from musex.endpoints import nitter
+        from musex.endpoints.base import Ctx
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)
@@ -969,8 +969,8 @@ class TestSpeedAndReliability(unittest.TestCase):
     def test_read_fast_returns_on_first_responder_without_waiting_for_slow_source(self):
         import time as _time
         from unittest import mock
-        from xread import read as read_mod
-        from xread.endpoints.base import Ctx
+        from musex import read as read_mod
+        from musex.endpoints.base import Ctx
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)
@@ -999,9 +999,9 @@ class TestSpeedAndReliability(unittest.TestCase):
 
     def test_replies_skips_page_fetch_when_conversation_met_count(self):
         from unittest import mock
-        from xread import graph
-        from xread.endpoints import fxembed, page
-        from xread.endpoints.base import Ctx
+        from musex import graph
+        from musex.endpoints import fxembed, page
+        from musex.endpoints.base import Ctx
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)
@@ -1026,7 +1026,7 @@ class TestSpeedAndReliability(unittest.TestCase):
 
 
 class DaemonTests(unittest.TestCase):
-    """Tests for the zero-config auto-daemon (`xread.daemon`) and `bin/xread`."""
+    """Tests for the zero-config auto-daemon (`musex.daemon`) and `bin/musex`."""
 
     def setUp(self):
         # Some sandboxes expose AF_UNIX constants but forbid binding a socket.
@@ -1070,7 +1070,7 @@ class DaemonTests(unittest.TestCase):
         import tempfile
         import threading
         import time as _time
-        from xread import daemon
+        from musex import daemon
 
         if not hasattr(_socket, "AF_UNIX"):
             self.skipTest("AF_UNIX not supported")
@@ -1126,7 +1126,7 @@ class DaemonTests(unittest.TestCase):
         import socket as _socket
         import tempfile
         import threading
-        from xread import daemon
+        from musex import daemon
 
         if not hasattr(_socket, "AF_UNIX"):
             self.skipTest("AF_UNIX not supported")
@@ -1153,7 +1153,7 @@ class DaemonTests(unittest.TestCase):
         import socket as _socket
         import tempfile
         import threading
-        from xread import daemon
+        from musex import daemon
 
         if not hasattr(_socket, "AF_UNIX"):
             self.skipTest("AF_UNIX not supported")
@@ -1170,7 +1170,7 @@ class DaemonTests(unittest.TestCase):
             self.assertFalse(t.is_alive())
             self.assertFalse(os.path.exists(sock_path))
 
-    def test_bin_xread_auto_spawns_and_normalizes_paths(self):
+    def test_bin_musex_auto_spawns_and_normalizes_paths(self):
         import importlib.machinery
         import importlib.util
         import json as _json
@@ -1183,8 +1183,8 @@ class DaemonTests(unittest.TestCase):
             self.skipTest("AF_UNIX not supported")
 
         root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-        launcher = os.path.join(root, "bin", "xread")
-        loader = importlib.machinery.SourceFileLoader("xread_launcher_test", launcher)
+        launcher = os.path.join(root, "bin", "musex")
+        loader = importlib.machinery.SourceFileLoader("musex_launcher_test", launcher)
         spec = importlib.util.spec_from_loader(loader.name, loader)
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
@@ -1196,20 +1196,20 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual(norm[2], os.path.abspath("urls.txt"))
 
         norm_media = mod._normalize_argv(["media", "20"], "media", 0)
-        self.assertEqual(norm_media[-2:], ["--out", os.path.abspath("xread-media")])
+        self.assertEqual(norm_media[-2:], ["--out", os.path.abspath("musex-media")])
 
         self.assertTrue(mod._should_bypass(["mcp"], "mcp"))
         self.assertTrue(mod._should_bypass(["grok", "hi"], "grok"))
         self.assertTrue(mod._should_bypass(["read", "--help"], "read"))
 
-        # End-to-end auto-spawn via bin/xread without hitting the network
+        # End-to-end auto-spawn via bin/musex without hitting the network
         with tempfile.TemporaryDirectory() as tmp:
             sock_path = os.path.join(tmp, "x.sock")
             env = {
                 "PATH": os.environ.get("PATH", ""),
                 "HOME": os.environ.get("HOME", tmp),
-                "XREAD_DAEMON_SOCK": sock_path,
-                "XREAD_DAEMON_IDLE": "5",
+                "MUSEX_DAEMON_SOCK": sock_path,
+                "MUSEX_DAEMON_IDLE": "5",
             }
             try:
                 p1 = subprocess.run(
@@ -1231,7 +1231,7 @@ class DaemonTests(unittest.TestCase):
                 self.assertEqual(pid1, pid2)
 
                 # Bypass flag still works identically
-                env_no = dict(env, XREAD_NO_DAEMON="1")
+                env_no = dict(env, MUSEX_NO_DAEMON="1")
                 p3 = subprocess.run(
                     [_sys.executable, launcher, "--json", "read", "not-a-valid-ref"],
                     env=env_no, capture_output=True, text=True, timeout=10,
@@ -1251,7 +1251,7 @@ class TimelineResilienceTests(unittest.TestCase):
 
     def test_transport_decodes_truncated_gzip_partial_for_salvage(self):
         import gzip
-        from xread.endpoints import profile as profile_ep
+        from musex.endpoints import profile as profile_ep
 
         raw_json = (
             b'{"results":[{"id":"100","text":"first post","author":{"screen_name":"jack"}},'
@@ -1298,8 +1298,8 @@ class TimelineResilienceTests(unittest.TestCase):
 
     def test_timeline_falls_back_to_nitter_on_fxembed_disconnect(self):
         from unittest import mock
-        from xread.endpoints import nitter as nitter_ep, profile as profile_ep
-        from xread.endpoints.base import Ctx, EndpointError
+        from musex.endpoints import nitter as nitter_ep, profile as profile_ep
+        from musex.endpoints.base import Ctx, EndpointError
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)
@@ -1325,8 +1325,8 @@ class TimelineResilienceTests(unittest.TestCase):
 
     def test_timeline_preserves_page1_posts_when_page2_fails(self):
         from unittest import mock
-        from xread.endpoints import profile as profile_ep
-        from xread.endpoints.base import Ctx, EndpointError
+        from musex.endpoints import profile as profile_ep
+        from musex.endpoints.base import Ctx, EndpointError
 
         st = _store()
         ctx = Ctx(transport=transport.Transport(store=st), store=st)

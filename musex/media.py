@@ -35,7 +35,7 @@ MAX_FILES = 40
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 MEDIA_HOSTS = {"pbs.twimg.com", "video.twimg.com"}
 MAX_BYTES = 80 * 1024 * 1024      # per file
-DEFAULT_DIR = "xread-media"
+DEFAULT_DIR = "musex-media"
 
 _SAFE_EXT = re.compile(r"^[a-z0-9]{2,5}$")
 _RESIZE = re.compile(r"\?(.*)$")

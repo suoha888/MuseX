@@ -66,7 +66,7 @@ if [ "$MODE" = "copy" ]; then
     mkdir -p "$DEST"
     # `cp -R src/. dest` copies contents, including dotfiles, without nesting.
     cp -R "$SRC/." "$DEST/"
-    rm -rf "$DEST/.git" "$DEST/xread-media"
+    rm -rf "$DEST/.git" "$DEST/musex-media"
     find "$DEST" -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null || true
     echo "copied to $DEST"
 else
@@ -77,9 +77,5 @@ fi
 echo
 echo "Verify it loads (works from any working directory):"
 echo "  \"$DEST/bin/musex\" --version"
-echo "  python3 \"$DEST/xread/__main__.py\" status"
+echo "  python3 \"$DEST/musex/__main__.py\" status"
 echo "Then start a NEW conversation and check /skills (TUI) or <available_skills> (chat) lists MuseX."
-if [ -e "$DEST_ROOT/xread" ] || [ -L "$DEST_ROOT/xread" ]; then
-    echo
-    echo "Note: legacy skill path $DEST_ROOT/xread still exists. Remove it to avoid duplicate entries."
-fi

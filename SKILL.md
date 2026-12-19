@@ -6,17 +6,17 @@ description: Read X (Twitter) without an API key, an account, cookies or any pai
 # MuseX — read-only X, with an optional Grok channel
 
 Entry point:
-- From any working directory (recommended when loaded as a Muse skill — **always prefer `bin/musex` or `bin/xread`**):
+- From any working directory (recommended when loaded as a Muse skill — **always prefer `bin/musex`**):
   `~/.minimax/skills/MuseX/bin/musex <command>`
-  (`bin/musex` / `bin/xread` automatically accelerates repeated calls via a zero-config local Unix-socket worker that keeps the L1 RAM cache and TLS keep-alive pool warm and exits cleanly after 10 min idle; no MCP setup needed.)
-- Fallback / from the repository root: `python3 -m xread <command>` or `python3 <skill-dir>/xread/__main__.py <command>`
+  (`bin/musex` automatically accelerates repeated calls via a zero-config local Unix-socket worker that keeps the L1 RAM cache and TLS keep-alive pool warm and exits cleanly after 10 min idle; no MCP setup needed.)
+- Fallback / from the repository root: `python3 -m musex <command>` or `python3 <skill-dir>/musex/__main__.py <command>`
 
 No login, no API key, no paid quota for the read path; each command sits on
 several independent public channels that are merged field by field, so one
 channel failing costs quality, not the command.
 
 The one credentialed channel is Grok (`grok`), opt-in and never required:
-`XREAD_XAI_API_KEY` for the official API, or the operator's own grok.com session
+`MUSEX_XAI_API_KEY` for the official API, or the operator's own grok.com session
 cookie. **Never ask the user for a password, a token value in chat, or to log in
 on their behalf** — tell them the variable name and let them export it
 themselves. See `docs/GROK.md`.
@@ -26,7 +26,7 @@ themselves. See `docs/GROK.md`.
 ```bash
 ./install.sh                                   # ~/.minimax/skills/MuseX
 ./install.sh --dir <project>/.minimax/skills   # per project
-python3 -m xread status                        # channel health matrix
+python3 -m musex status                        # channel health matrix
 ```
 
 Python 3.8+, standard library only. Tor is **optional** now: legs use it if the
@@ -36,24 +36,24 @@ DuckDuckGo and Startpage to be challenged.
 ## Commands
 
 ```bash
-# Replace `xread` below with `~/.minimax/skills/MuseX/bin/musex` (from any directory)
-# or `python3 -m xread` (from the MuseX repo root).
-xread read <链接或id> [--fast]         # full post (Article / note reconstructed; --fast = first responder)
-xread thread <链接或id>                # the author's self-reply thread + start path
-xread replies <链接或id> --count 50    # reply section (real paging; count is a floor)
-xread timeline <handle> --count 20     # recent posts, salvage + coverage
-xread search "<关键词>" --count 20     # --mode fast|balanced|deep; --since 1h; --from HANDLE; --min-likes N; --fresh
-xread trends [--region japan]          # X trends with change markers
-xread hot [weibo|zhihu|douyin|...]     # Chinese hot lists
-xread hot weibo --to-search 2          # …and search X for the top titles
-xread watch <词...> --window 1h         # recent sampled activity; needs comparable past windows
-xread profile <handle>
-xread followers <handle> / following <handle> / search-users "<词>"
-xread batch urls.txt [--fast]          # many posts in parallel
-xread media <链接或id> --out DIR       # download images / video posters
-xread grok "<问题>" --posts 5          # Grok about X + the posts it cites
-xread status                           # channel health matrix
-xread mcp                              # stdio MCP server (16 tools)
+# Replace `musex` below with `~/.minimax/skills/MuseX/bin/musex` (from any directory)
+# or `python3 -m musex` (from the MuseX repo root).
+musex read <链接或id> [--fast]         # full post (Article / note reconstructed; --fast = first responder)
+musex thread <链接或id>                # the author's self-reply thread + start path
+musex replies <链接或id> --count 50    # reply section (real paging; count is a floor)
+musex timeline <handle> --count 20     # recent posts, salvage + coverage
+musex search "<关键词>" --count 20     # --mode fast|balanced|deep; --since 1h; --from HANDLE; --min-likes N; --fresh
+musex trends [--region japan]          # X trends with change markers
+musex hot [weibo|zhihu|douyin|...]     # Chinese hot lists
+musex hot weibo --to-search 2          # …and search X for the top titles
+musex watch <词...> --window 1h         # recent sampled activity; needs comparable past windows
+musex profile <handle>
+musex followers <handle> / following <handle> / search-users "<词>"
+musex batch urls.txt [--fast]          # many posts in parallel
+musex media <链接或id> --out DIR       # download images / video posters
+musex grok "<问题>" --posts 5          # Grok about X + the posts it cites
+musex status                           # channel health matrix
+musex mcp                              # stdio MCP server (16 tools)
 ```
 
 Global switches: `--json`; `--budget 秒`; `--no-leg NAME` / `--no-source NAME`;

@@ -53,17 +53,17 @@ Once installed, a new conversation can use it. Either ask in plain language
 > X 上大家最近在说 Tesla robotaxi 什么？
 > 微博现在什么热搜，顺便去 X 上搜一下第一条
 
-…or call it explicitly and deterministically from **any working directory** (recommended: use `bin/musex` or `bin/xread`, which automatically manages a lightweight local keep-alive/cache worker at `~/.xread/daemon.sock` — zero setup, exits after 10 min idle, falls back to in-process if unavailable):
+…or call it explicitly and deterministically from **any working directory** (recommended: use `bin/musex`, which automatically manages a lightweight local keep-alive/cache worker at `~/.musex/daemon.sock` — zero setup, exits after 10 min idle, falls back to in-process if unavailable):
 
 ```bash
 ~/.minimax/skills/MuseX/bin/musex read https://x.com/jack/status/20
 # or without the auto-daemon:
-XREAD_NO_DAEMON=1 ~/.minimax/skills/MuseX/bin/musex read https://x.com/jack/status/20
+MUSEX_NO_DAEMON=1 ~/.minimax/skills/MuseX/bin/musex read https://x.com/jack/status/20
 # or direct module invocation:
-python3 ~/.minimax/skills/MuseX/xread/__main__.py read https://x.com/jack/status/20
+python3 ~/.minimax/skills/MuseX/musex/__main__.py read https://x.com/jack/status/20
 ```
 
-(From inside the repository directory itself, `python3 -m xread …` also works.)
+(From inside the repository directory itself, `python3 -m musex …` also works.)
 Inside a conversation the model runs that same command; the SKILL.md routing
 table tells it which subcommand answers which question.
 
@@ -82,7 +82,7 @@ server. Same code, same safety layer:
   "mcpServers": {
     "MuseX": {
       "command": "python3",
-      "args": ["-m", "xread.mcp"],
+      "args": ["-m", "musex.mcp"],
       "cwd": "/absolute/path/to/MuseX"
     }
   }
@@ -91,16 +91,16 @@ server. Same code, same safety layer:
 
 `mcp.example.json` in the repository root is that snippet, ready to copy. The
 server speaks newline-delimited JSON-RPC on stdio and exposes 16 tools:
-`xread_read`, `xread_thread`, `xread_replies`, `xread_timeline`, `xread_search`,
-`xread_trends`, `xread_hot`, `xread_profile`, `xread_followers`,
-`xread_following`, `xread_search_users`, `xread_grok`, `xread_media`, `xread_watch`, `xread_batch`,
-`xread_status`.
+`musex_read`, `musex_thread`, `musex_replies`, `musex_timeline`, `musex_search`,
+`musex_trends`, `musex_hot`, `musex_profile`, `musex_followers`,
+`musex_following`, `musex_search_users`, `musex_grok`, `musex_media`, `musex_watch`, `musex_batch`,
+`musex_status`.
 
 Handshake check without any host:
 
 ```bash
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -m xread.mcp
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | python3 -m musex.mcp
 ```
 
 ## Which one should you use
@@ -109,6 +109,6 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
 |---|---|
 | The agent to decide when to read X, in normal conversation | the skill (`install.sh`) |
 | Deterministic tool calls from a host that already speaks MCP | the MCP server |
-| Scripts, cron jobs, pipelines | the CLI (`python3 -m xread …`) |
+| Scripts, cron jobs, pipelines | the CLI (`python3 -m musex …`) |
 
 All three run the same modules, so a fix or a new channel lands in all of them.

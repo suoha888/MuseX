@@ -74,7 +74,7 @@ def _search(ctx: Ctx, query: str, count: int, proxy: Optional[str]) -> Tuple[Lis
         "params": {
             "protocolVersion": "2025-03-26",
             "capabilities": {},
-            "clientInfo": {"name": "xread", "version": "1.0"},
+            "clientInfo": {"name": "musex", "version": "1.0"},
         },
     }
     try:
@@ -130,8 +130,8 @@ def search(ctx: Ctx, query: str, count: int) -> List[Post]:
     """
     if not ctx.enabled(NAME):
         raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
-    if not util.env_flag("XREAD_EXA", True):
-        raise EndpointError(diag.BUDGET, "exa leg disabled by XREAD_EXA=0", None, NAME)
+    if not util.env_flag("MUSEX_EXA", True):
+        raise EndpointError(diag.BUDGET, "exa leg disabled by MUSEX_EXA=0", None, NAME)
 
     posts, state = _search(ctx, query, count, None)
     if not posts and state == "network" and tor_ready(ctx):
@@ -168,7 +168,7 @@ def probe(ctx: Ctx) -> dict:
         "params": {
             "protocolVersion": "2025-03-26",
             "capabilities": {},
-            "clientInfo": {"name": "xread", "version": "1.0"},
+            "clientInfo": {"name": "musex", "version": "1.0"},
         },
     }
     try:

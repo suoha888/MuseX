@@ -85,11 +85,11 @@ def search(ctx: Ctx, query: str, count: int) -> List[Post]:
 
     Returns at most `count` posts.  Without Tor, direct requests are almost
     always answered with a 202 bot challenge, so this leg skips immediately
-    unless XREAD_TRY_DIRECT_CHALLENGED=1 is set.
+    unless MUSEX_TRY_DIRECT_CHALLENGED=1 is set.
     """
     if not ctx.enabled(NAME):
         raise EndpointError(diag.BUDGET, "leg disabled for this run", None, NAME)
-    if egress(ctx, NAME) != "tor" and not util.env_flag("XREAD_TRY_DIRECT_CHALLENGED", False):
+    if egress(ctx, NAME) != "tor" and not util.env_flag("MUSEX_TRY_DIRECT_CHALLENGED", False):
         raise EndpointError(
             diag.BLOCKED,
             "skipped without Tor (direct egress is challenged)",

@@ -171,7 +171,7 @@ def fetch_post(ctx: Ctx, post_id: str, handle: Optional[str] = None, *,
             causes=["the post may be deleted, protected or age-gated",
                     "every configured read source refused or changed shape"],
             actions=["do not retry in a loop",
-                     "run `xread status` to see which read sources still parse",
+                     "run `musex status` to see which read sources still parse",
                      "try a mirror URL if you have one"],
         )
         envelope.attempts = d.attempts

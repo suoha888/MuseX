@@ -9,14 +9,14 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from xread import diag, media, mcp, search, watch
-from xread.cli import wrap_fields
-from xread.endpoints.base import Ctx, EndpointError
-from xread.endpoints import nitter
-from xread.filters import SearchFilters
-from xread.model import Post
-from xread.store import Store
-from xread.transport import Budget, Transport, TransportError, Response
+from musex import diag, media, mcp, search, watch
+from musex.cli import wrap_fields
+from musex.endpoints.base import Ctx, EndpointError
+from musex.endpoints import nitter
+from musex.filters import SearchFilters
+from musex.model import Post
+from musex.store import Store
+from musex.transport import Budget, Transport, TransportError, Response
 
 
 class SearchTests(unittest.TestCase):
@@ -167,28 +167,28 @@ class SecurityTests(unittest.TestCase):
 
     def test_nitter_candidates_not_remote_controlled(self):
         tr=mock.Mock()
-        with mock.patch.dict(os.environ,{"XREAD_NITTER_HOSTS":""}):
+        with mock.patch.dict(os.environ,{"MUSEX_NITTER_HOSTS":""}):
             self.assertEqual(nitter._candidate_hosts(Ctx(tr)),list(nitter.BUILTIN_HOSTS))
         tr.get.assert_not_called()
 
     def test_mcp_bounds_and_boolean_validation(self):
         for args in ({"query":"AI","count":10000},{"query":"AI","fresh":"yes"},{"query":"AI","leg_budget":float("inf")}):
-            result=mcp.handle({"id":1,"method":"tools/call","params":{"name":"xread_search","arguments":args}})
+            result=mcp.handle({"id":1,"method":"tools/call","params":{"name":"musex_search","arguments":args}})
             self.assertTrue(result["result"]["isError"])
 
     def test_batch_mcp_validates_and_deduplicates(self):
-        with mock.patch("xread.read.fetch_many",return_value=([Post("1")], [], False)) as fn:
-            reply=mcp.handle({"id":1,"method":"tools/call","params":{"name":"xread_batch","arguments":{"refs":["1","1"]}}})
+        with mock.patch("musex.read.fetch_many",return_value=([Post("1")], [], False)) as fn:
+            reply=mcp.handle({"id":1,"method":"tools/call","params":{"name":"musex_batch","arguments":{"refs":["1","1"]}}})
             out=json.loads(reply["result"]["content"][0]["text"])
             self.assertEqual(out["requested"],1)
             self.assertEqual(fn.call_args.args[1],["1"])
-        invalid=mcp.handle({"id":1,"method":"tools/call","params":{"name":"xread_batch","arguments":{"refs":["invalid"]}}})
+        invalid=mcp.handle({"id":1,"method":"tools/call","params":{"name":"musex_batch","arguments":{"refs":["invalid"]}}})
         self.assertTrue(invalid["result"]["isError"])
 
     def test_author_timeline_filters_returned_posts(self):
         rows=[Post("1",author="alice", text="AI agents"),Post("2",author="bob",text="AI"),
               Post("3",author="alice",text="unrelated")]
-        with mock.patch("xread.endpoints.profile.timeline",return_value={"posts": rows}):
+        with mock.patch("musex.endpoints.profile.timeline",return_value={"posts": rows}):
             result=search.AuthorTimelineLeg("alice").search(Ctx(mock.Mock()),"AI agents",5)
         self.assertEqual([p.id for p in result],["1"])
 

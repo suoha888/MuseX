@@ -12,7 +12,7 @@
 | 结果语义 | 搜索覆盖恒为部分或下限；`matches`、`no_matches`、`upstream_failure` 分开；全通道失败 CLI 非零退出、MCP isError |
 | 安全 | 媒体下载仅允许指定 HTTPS 域名和端口、拒绝跳转、不覆盖、不跟随目标符号链接、单文件和总下载量上限；限制解压；MCP 参数和帧限额；不自动请求远程目录提供的未知 Nitter 主机 |
 | 热度 | 只取窗口内时间戳已知的唯一帖子，按关键词/通道签名/窗口/采样上限建立基线，同窗口重复采样、缓存、失败和饱和不训练基线；至少三个过去窗口才判趋势 |
-| Agent | 新增 xread_watch / xread_batch，16 个 MCP 工具；CLI/MCP 搜索统一配置；更新 Skill 与中英文文档 |
+| Agent | 新增 musex_watch / musex_batch，16 个 MCP 工具；CLI/MCP 搜索统一配置；更新 Skill 与中英文文档 |
 
 ## 设计红线
 
@@ -43,8 +43,8 @@
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 -m xread --version
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 -m xread.mcp
+python3 -m musex --version
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 -m musex.mcp
 ```
 
 主动请求公开数据的基准（默认不执行；需直接提供合法可访问的网络）：

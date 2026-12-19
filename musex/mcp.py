@@ -7,7 +7,7 @@ does not lose the untrusted-content boundary.
 Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (the MCP stdio
 transport).  No third-party dependency.
 
-    python3 -m xread.mcp          # or: xread mcp
+    python3 -m musex.mcp          # or: musex mcp
 """
 from __future__ import annotations
 
@@ -276,7 +276,7 @@ def tool_media(args: Dict[str, Any]) -> Dict[str, Any]:
 
 TOOLS = [
     {
-        "name": "xread_read",
+        "name": "musex_read",
         "description": "Read one X post in full: text (note_tweet and X Article "
                        "reconstructed), author, metrics, media, parents and quotes.",
         "handler": tool_read,
@@ -291,7 +291,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_thread",
+        "name": "musex_thread",
         "description": "Rebuild the author's self-reply thread around a post, plus the "
                        "start path up to the root and other authors' replies.",
         "handler": tool_thread,
@@ -302,7 +302,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_replies",
+        "name": "musex_replies",
         "description": "Page through a post's reply section. The count is always a floor: "
                        "replies behind a login are not reachable.",
         "handler": tool_replies,
@@ -314,7 +314,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_timeline",
+        "name": "musex_timeline",
         "description": "An account's recent posts, with truncation detection and salvage.",
         "handler": tool_timeline,
         "inputSchema": {
@@ -325,7 +325,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_search",
+        "name": "musex_search",
         "description": "Search X by keyword across independent search legs, fused by "
                        "reciprocal rank and ranked by an explicit score.",
         "handler": tool_search,
@@ -352,7 +352,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_watch",
+        "name": "musex_watch",
         "description": "Sample recent keyword activity anonymously; comparable windows only, not a firehose.",
         "handler": tool_watch,
         "inputSchema": {"type": "object", "properties": {
@@ -362,7 +362,7 @@ TOOLS = [
             "required": ["query"]},
     },
     {
-        "name": "xread_batch",
+        "name": "musex_batch",
         "description": "Read up to 20 X posts by supplied URLs/IDs; use individual read for article completion.",
         "handler": tool_batch,
         "inputSchema": {"type": "object", "properties": {
@@ -372,7 +372,7 @@ TOOLS = [
             "required": ["refs"]},
     },
     {
-        "name": "xread_trends",
+        "name": "musex_trends",
         "description": "X trending topics, with the change against the previous snapshot.",
         "handler": tool_trends,
         "inputSchema": {
@@ -381,7 +381,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_hot",
+        "name": "musex_hot",
         "description": "Chinese platform hot lists: weibo, zhihu, bilibili-hot-search, "
                        "douyin, toutiao, baidu.",
         "handler": tool_hot,
@@ -391,14 +391,14 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_profile",
+        "name": "musex_profile",
         "description": "One account's profile.",
         "handler": tool_profile,
         "inputSchema": {"type": "object", "properties": {"handle": {"type": "string"}},
                         "required": ["handle"]},
     },
     {
-        "name": "xread_followers",
+        "name": "musex_followers",
         "description": "List an account's followers with cursor pagination.",
         "handler": tool_followers,
         "inputSchema": {
@@ -409,7 +409,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_following",
+        "name": "musex_following",
         "description": "List accounts an account follows with cursor pagination.",
         "handler": tool_following,
         "inputSchema": {
@@ -420,7 +420,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_search_users",
+        "name": "musex_search_users",
         "description": "Search X accounts by name or handle (FxEmbed with Nitter fallback).",
         "handler": tool_search_users,
         "inputSchema": {
@@ -430,7 +430,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_grok",
+        "name": "musex_grok",
         "description": "Ask Grok about X (needs the operator's xAI key or their own Grok "
                        "session cookie) and optionally fetch the posts it cites.",
         "handler": tool_grok,
@@ -442,7 +442,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_media",
+        "name": "musex_media",
         "description": "Download a post's media to local disk and return a manifest.",
         "handler": tool_media,
         "inputSchema": {
@@ -452,7 +452,7 @@ TOOLS = [
         },
     },
     {
-        "name": "xread_status",
+        "name": "musex_status",
         "description": "Probe every endpoint and return the channel health matrix.",
         "handler": tool_status,
         "inputSchema": {"type": "object", "properties": {}},
@@ -547,7 +547,7 @@ def handle(request: Dict[str, Any]) -> Dict[str, Any]:
             })
         except EndpointError as exc:
             return _ok(id_, {
-                "content": [{"type": "text", "text": safety.agent_notice() + "\n" + safety.wrap_untrusted(f"xread error ({exc.kind}): {exc.detail}", "diagnostic")}],
+                "content": [{"type": "text", "text": safety.agent_notice() + "\n" + safety.wrap_untrusted(f"musex error ({exc.kind}): {exc.detail}", "diagnostic")}],
                 "isError": True,
             })
         except (ValueError, KeyError) as exc:

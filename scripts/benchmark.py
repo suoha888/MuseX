@@ -14,8 +14,8 @@ import tempfile
 import time
 
 QUERIES = ("AI agents", "MiniMax Muse", "人工智能", "比特币 ETF", "OpenAI release", "机器人")
-CREDENTIALS = ("XREAD_XAI_API_KEY","XAI_API_KEY","XREAD_GROK_COOKIES",
-               "XREAD_GROK_COOKIE_FILE","XREAD_GROK_BACKEND","X_BEARER_TOKEN",
+CREDENTIALS = ("MUSEX_XAI_API_KEY","XAI_API_KEY","MUSEX_GROK_COOKIES",
+               "MUSEX_GROK_COOKIE_FILE","MUSEX_GROK_BACKEND","X_BEARER_TOKEN",
                "X_AUTH_TOKEN","X_CT0")
 
 
@@ -45,22 +45,22 @@ def main():
     repos=[]
     for spec in args.repo or ["current=."]:
         label,sep,path=spec.partition("=")
-        if not sep or not (Path(path)/"xread"/"__main__.py").is_file():
+        if not sep or not (Path(path)/"musex"/"__main__.py").is_file():
             p.error("repo must be LABEL=PATH for a MuseX checkout")
         repos.append((label,Path(path).resolve()))
     if len(repos)>2 or len({l for l,_ in repos})!=len(repos):
         p.error("choose one or two uniquely labelled checkouts")
     rows=[]
     env={k:v for k,v in os.environ.items() if k not in CREDENTIALS}
-    env.update(XREAD_TOR="0",XREAD_NO_DAEMON="1",XREAD_NO_CACHE="1")
+    env.update(MUSEX_TOR="0",MUSEX_NO_DAEMON="1",MUSEX_NO_CACHE="1")
     with tempfile.TemporaryDirectory() as temp:
         for run in range(args.runs):
             for query in QUERIES:
                 for label,root in repos:
-                    env["XREAD_STATE"]=str(Path(temp)/("state-"+str(len(rows))+".db"))
+                    env["MUSEX_STATE"]=str(Path(temp)/("state-"+str(len(rows))+".db"))
                     start=time.monotonic()
                     try:
-                        proc=subprocess.run([sys.executable,"-m","xread","search",query,"--json","--count",str(args.count),
+                        proc=subprocess.run([sys.executable,"-m","musex","search",query,"--json","--count",str(args.count),
                                              "--sort","latest","--leg-budget","10","--budget","20"],
                                              cwd=root,env=env,capture_output=True,text=True,timeout=30)
                         payload=json.loads(proc.stdout)

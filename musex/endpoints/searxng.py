@@ -8,7 +8,7 @@ is whatever the engine's upstream crawlers cached.
 Known weaknesses:
 
 * The engine only exists if the operator runs one.  The leg probes the
-  conventional local port and honours XREAD_SEARXNG_URL; without an
+  conventional local port and honours MUSEX_SEARXNG_URL; without an
   instance it is a no-op and says so.
 * Index legs only know old pages.  A post from ten minutes ago is not in
   the index yet, so this leg under-reports on fast-moving topics.
@@ -49,7 +49,7 @@ def _store(ctx: Ctx):
 
 def _resolve_base(ctx: Ctx) -> Optional[str]:
     """Locate a SearXNG instance: pinned by env, else the local default."""
-    raw = os.environ.get("XREAD_SEARXNG_URL", "").strip().rstrip("/")
+    raw = os.environ.get("MUSEX_SEARXNG_URL", "").strip().rstrip("/")
     if raw:
         return raw
     store = _store(ctx)
@@ -108,7 +108,7 @@ def search(ctx: Ctx, query: str, count: int) -> List[Post]:
     base = _resolve_base(ctx)
     if not base:
         raise EndpointError(diag.NOT_FOUND,
-                            "no SearXNG instance (set XREAD_SEARXNG_URL)", None, NAME)
+                            "no SearXNG instance (set MUSEX_SEARXNG_URL)", None, NAME)
 
     lang = LANG_MAP.get(detect_lang(query), "en")
     posts, state = _query(ctx, base, query, lang)
@@ -171,7 +171,7 @@ def _dedupe(posts: List[Post]) -> List[Post]:
 
 def probe(ctx: Ctx) -> dict:
     """Lightweight liveness check: one GET against /healthz."""
-    raw = os.environ.get("XREAD_SEARXNG_URL", "").strip().rstrip("/")
+    raw = os.environ.get("MUSEX_SEARXNG_URL", "").strip().rstrip("/")
     base = raw or DEFAULT_BASE
     try:
         resp = ctx.transport.get(base + "/healthz", endpoint=NAME,

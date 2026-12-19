@@ -10,7 +10,7 @@ Known weaknesses:
   a 429 or a 200 with an empty body all mean "this circuit is spent";
   the leg switches circuit and tries again, at most three times.
 * The WAF rejects browser user agents arriving over Tor.  The request
-  therefore identifies as the client it is (`xread/1.0`) and never
+  therefore identifies as the client it is (`musex/1.0`) and never
   pretends to be a browser.
 * A one-word query tends to match account profile pages instead of
   posts.  When that happens the leg retries once with a "latest" shaped
@@ -35,7 +35,7 @@ NEEDS_TOR = True
 
 API_URL = "https://api.tavily.com/search"
 MAX_ATTEMPTS = 3
-CLIENT_UA = "xread/1.0"
+CLIENT_UA = "musex/1.0"
 
 
 def _post(ctx: Ctx, payload: dict, circuit: Optional[str], proxy: Optional[str]):

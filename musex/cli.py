@@ -2,10 +2,10 @@
 
 Every command returns a structured dict; the text mode is a rendering of that
 same dict, never a separate code path.  Both modes pass fetched text through
-`xread.safety` before it leaves the process.
+`musex.safety` before it leaves the process.
 
 Usage:
-    python3 -m xread <command> [args] [--json] [--raw]
+    python3 -m musex <command> [args] [--json] [--raw]
 """
 from __future__ import annotations
 
@@ -125,7 +125,7 @@ def emit(result: Dict[str, Any], args, renderer=None):
             if not notice_written:
                 sys.stdout.write(safety.agent_notice() + "\n\n")
                 notice_written = True
-            sys.stdout.write(safety.wrap_untrusted(block, "xread") + "\n")
+            sys.stdout.write(safety.wrap_untrusted(block, "musex") + "\n")
 
 
 def _segments(text: str):
@@ -146,7 +146,7 @@ def fail(envelope: diag.Diag, args):
         json.dump(wrap_fields({"error": envelope.to_dict(), "_notice": safety.agent_notice()}), sys.stdout, ensure_ascii=False, indent=2)
         sys.stdout.write("\n")
     else:
-        sys.stdout.write(f"[xread] {envelope.kind}")
+        sys.stdout.write(f"[MuseX] {envelope.kind}")
         if envelope.endpoint:
             sys.stdout.write(f" endpoint={envelope.endpoint}")
         sys.stdout.write("\n")
@@ -163,7 +163,7 @@ def fail(envelope: diag.Diag, args):
 
 def header(command: str, **fields) -> str:
     bits = " ".join(f"{k}={safety.neutralize(str(v)).replace(chr(10), chr(32)).replace(chr(13), chr(32))}" for k, v in fields.items() if v not in (None, ""))
-    return PROSE + f"[xread] {command}" + (f" {bits}" if bits else "")
+    return PROSE + f"[MuseX] {command}" + (f" {bits}" if bits else "")
 
 
 def section(title: str) -> str:
@@ -279,8 +279,8 @@ def cmd_thread(args) -> int:
             parts.append(section(f"--- replies by others ({len(r['replies'])}, a floor) ---"))
             parts.append(render_posts(r["replies"]))
         if r["failed_ids"]:
-            parts.append(PROSE + f"[xread] failed_ids: {', '.join(r['failed_ids'])}")
-        parts.append(PROSE + f"[xread] excluded_by_design: {r['excluded_by_design']}")
+            parts.append(PROSE + f"[MuseX] failed_ids: {', '.join(r['failed_ids'])}")
+        parts.append(PROSE + f"[MuseX] excluded_by_design: {r['excluded_by_design']}")
         parts.append(render_notes(r["notes"]))
         return "\n".join(p for p in parts if p)
 
@@ -587,7 +587,7 @@ def cmd_batch(args) -> int:
         parts = [header("batch", ok=len(r["posts"]), failed=len(r["failures"]))]
         parts.append(render_posts(r["posts"]))
         for f in r["failures"]:
-            parts.append(PROSE + f"[xread] failed: {f['ref']}")
+            parts.append(PROSE + f"[MuseX] failed: {f['ref']}")
         return "\n".join(p for p in parts if p)
 
     emit(result, args, renderer)
@@ -656,7 +656,7 @@ def cmd_media(args) -> int:
             parts.append(PROSE + f"  {row['bytes']:>9}  {row['kind']:<5}  {row['path']}")
         for row in r["failed"]:
             parts.append(PROSE + f"  FAILED  {row['url']}  {row['error']}")
-        parts.append(PROSE + f"[xread] note: {r['note']}")
+        parts.append(PROSE + f"[MuseX] note: {r['note']}")
         return "\n".join(p for p in parts if p)
 
     emit(result, args, renderer)
@@ -818,7 +818,7 @@ def _global_flags(parser: argparse.ArgumentParser):
     """Declare the global switches.
 
     They are declared on both the main parser and every subparser, with
-    SUPPRESS defaults, so `xread --json read URL` and `xread read URL --json`
+    SUPPRESS defaults, so `musex --json read URL` and `musex read URL --json`
     both work.  A normal default here would let the subparser's default
     overwrite a value the main parser already saw.
     """
@@ -951,7 +951,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("media", cmd_media, "download a post's images/video posters")
     sp.add_argument("ref")
-    sp.add_argument("--out", default="xread-media")
+    sp.add_argument("--out", default="musex-media")
     sp.add_argument("--limit", type=int, default=40)
 
     add("mcp", cmd_mcp, "run the stdio MCP server")
@@ -967,7 +967,7 @@ def main(argv=None) -> int:
     try:
         return args.fn(args)
     except KeyboardInterrupt:
-        sys.stderr.write("\n[xread] interrupted\n")
+        sys.stderr.write("\n[MuseX] interrupted\n")
         return 130
     except BrokenPipeError:
         return 0

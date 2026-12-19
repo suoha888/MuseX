@@ -26,14 +26,14 @@ capability is built on several independent public sources with field-level
 merging, so one source going dark costs quality, not the command.
 
 ```bash
-python3 -m xread status                        # channel health matrix first
-python3 -m xread read https://x.com/jack/status/20
-python3 -m xread search "AI agents" --count 20
-python3 -m xread grok "what is X saying about the robotaxi rollout?" --posts 5
+python3 -m musex status                        # channel health matrix first
+python3 -m musex read https://x.com/jack/status/20
+python3 -m musex search "AI agents" --count 20
+python3 -m musex grok "what is X saying about the robotaxi rollout?" --posts 5
 ```
 
 Python 3.8+, standard library only. No install step, no manual daemon setup, no build.
-Running via `bin/xread` automatically uses a lightweight local Unix-socket worker (`~/.xread/daemon.sock`) that keeps the L1 RAM cache and TLS keep-alive connections warm across CLI calls and exits cleanly after 10 minutes idle (`XREAD_NO_DAEMON=1` disables it).
+Running via `bin/musex` automatically uses a lightweight local Unix-socket worker (`~/.musex/daemon.sock`) that keeps the L1 RAM cache and TLS keep-alive connections warm across CLI calls and exits cleanly after 10 minutes idle (`MUSEX_NO_DAEMON=1` disables it).
 
 **Historical v1.1.0 live verification on 2026-12-13** (macOS 26.5, Python 3.9.6,
 no Tor, residential egress). What was proven, what was broken and fixed, and
@@ -52,11 +52,11 @@ or paid fallback. Optional credentialed Grok is separate and never used by
 `search`.
 
 ```bash
-python3 -m xread search "AI agents" --mode fast --count 10
-python3 -m xread search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
-python3 -m xread search "人工智能" --lang zh --min-views 1000 --fresh --json
-python3 -m xread search "AI" --from OpenAI --exclude-replies --has-media --json
-python3 -m xread watch "AI agents" --window 1h --count 20 --json
+python3 -m musex search "AI agents" --mode fast --count 10
+python3 -m musex search "MiniMax Muse" --mode deep --since 24h --min-likes 10 --sort latest --json
+python3 -m musex search "人工智能" --lang zh --min-views 1000 --fresh --json
+python3 -m musex search "AI" --from OpenAI --exclude-replies --has-media --json
+python3 -m musex watch "AI agents" --window 1h --count 20 --json
 ```
 
 - **Fast / Balanced / Deep** control how long to wait for sources; Deep and filtered
@@ -83,25 +83,24 @@ python3 -m xread watch "AI agents" --window 1h --count 20 --json
 Then start a new conversation: the skill is picked up from its `SKILL.md` as **`MuseX`**.
 `/skills` in the TUI (or `<available_skills>` in a chat) confirms `MuseX` loaded.
 From any working directory, invoke `~/.minimax/skills/MuseX/bin/musex <command>`
-(or `~/.minimax/skills/MuseX/bin/xread <command>`, or `python3 ~/.minimax/skills/MuseX/xread/__main__.py <command>`).
+(or `python3 ~/.minimax/skills/MuseX/musex/__main__.py <command>`).
 Details, including the older `~/workspace/custom-skills/` layout:
 [`docs/MUSE.md`](docs/MUSE.md).
 
 ### As an MCP server
 
 ```json
-{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "xread.mcp"],
+{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "musex.mcp"],
                           "cwd": "/absolute/path/to/MuseX"}}}
 ```
 
 Sixteen tools, same code, same safety layer. `mcp.example.json` is that snippet.
-(For backwards compatibility, the internal Python module `xread`, env vars `XREAD_*`, and MCP tool prefixes `xread_*` keep their original names.)
 
 ### As a CLI
 
 ```bash
 git clone https://github.com/suoha888/MuseX.git && cd MuseX
-python3 -m xread status
+python3 -m musex status
 ```
 
 ## Commands
@@ -120,7 +119,7 @@ python3 -m xread status
 | Many posts | `batch urls.txt [--fast]` | concurrent fetch with keep-alive pooling |
 | Media | `media <url\|id> --out DIR` | originals where available (up to 80 MB); poster frames labeled when no video stream URL is returned |
 | **Grok** | `grok "<question>" --posts N` | pluggable: xAI Responses API (`x_search`) **or** your own Grok session — [`docs/GROK.md`](docs/GROK.md) |
-| MCP server | `mcp` (or `python3 -m xread.mcp`) | stdio JSON-RPC, 16 tools |
+| MCP server | `mcp` (or `python3 -m musex.mcp`) | stdio JSON-RPC, 16 tools |
 | Health | `status` | probes every channel, reports parse rate and circuit state |
 
 Global switches: `--json`, `--budget SECONDS`, `--no-leg NAME`, `--no-source NAME`,
@@ -149,7 +148,7 @@ by both display and ranking, so nothing is displayed as 1234 and sorted as 0.
 
 **All external text passes a safety layer.** Wrapper tags carry a
 random-per-process nonce (a fixed tag can be forged), fence length grows past the
-longest backtick run in the content, and lines that mimic our own `[xread]`
+longest backtick run in the content, and lines that mimic our own `[MuseX]`
 marker are quoted. Applies to CLI text, `--json`, MCP replies and Grok answers.
 
 **Failure is data.** One diagnostic envelope, never a traceback:
@@ -158,7 +157,7 @@ marker are quoted. Applies to CLI text, `--json`, MCP replies and Grok answers.
 {"kind": "upstream_changed", "endpoint": "syndication",
  "attempts": [{"endpoint": "syndication", "kind": "upstream_changed", "latency_ms": 182}],
  "likely_causes": ["the upstream endpoint changed shape, path or field names"],
- "next_actions": ["run `xread status` to see which endpoints still parse"]}
+ "next_actions": ["run `musex status` to see which endpoints still parse"]}
 ```
 
 `excluded_by_design` (someone else's reply) and `failed_ids[]` (fetch failed) are
@@ -178,30 +177,30 @@ python3 -m unittest discover -s tests -v
 
 | Variable | Effect |
 |---|---|
-| `XREAD_XAI_API_KEY` / `XAI_API_KEY` | enables the Grok channel through the xAI API (paid) |
-| `XREAD_GROK_COOKIES` / `XREAD_GROK_COOKIE_FILE` | enables the Grok channel through your own signed-in grok.com session |
-| `XREAD_GROK_BACKEND` | `xai` or `session`; default is whichever is configured |
-| `XREAD_GROK_MODEL` | override the Grok model name |
-| `XREAD_TOR` | SOCKS5 address (default `127.0.0.1:9050`). **Optional**: legs use it when the port answers, otherwise they try a direct connection |
-| `XREAD_PROXY` / `HTTPS_PROXY` | ordinary egress proxy (CONNECT tunnel) |
-| `XREAD_STATE` | state database (default `~/.xread/state.db`): cache + channel health |
-| `XREAD_NITTER_HOSTS` | pin the Nitter instance list |
-| `XREAD_SEARXNG_URL` | a local SearXNG (default probe `127.0.0.1:8888`) |
-| `XREAD_EXA` | `=0` disables the Exa leg |
-| `XREAD_NO_DAEMON` | `=1` disables the automatic local keep-alive/cache worker in `bin/xread` |
-| `XREAD_DAEMON_IDLE` | idle timeout in seconds before `xread.daemon` exits automatically (default `600`) |
+| `MUSEX_XAI_API_KEY` / `XAI_API_KEY` | enables the Grok channel through the xAI API (paid) |
+| `MUSEX_GROK_COOKIES` / `MUSEX_GROK_COOKIE_FILE` | enables the Grok channel through your own signed-in grok.com session |
+| `MUSEX_GROK_BACKEND` | `xai` or `session`; default is whichever is configured |
+| `MUSEX_GROK_MODEL` | override the Grok model name |
+| `MUSEX_TOR` | SOCKS5 address (default `127.0.0.1:9050`). **Optional**: legs use it when the port answers, otherwise they try a direct connection |
+| `MUSEX_PROXY` / `HTTPS_PROXY` | ordinary egress proxy (CONNECT tunnel) |
+| `MUSEX_STATE` | state database (default `~/.musex/state.db`): cache + channel health |
+| `MUSEX_NITTER_HOSTS` | pin the Nitter instance list |
+| `MUSEX_SEARXNG_URL` | a local SearXNG (default probe `127.0.0.1:8888`) |
+| `MUSEX_EXA` | `=0` disables the Exa leg |
+| `MUSEX_NO_DAEMON` | `=1` disables the automatic local keep-alive/cache worker in `bin/musex` |
+| `MUSEX_DAEMON_IDLE` | idle timeout in seconds before `musex.daemon` exits automatically (default `600`) |
 
-`python3 -m xread status` shows which legs are actually alive right now.
+`python3 -m musex status` shows which legs are actually alive right now.
 
 ## Known limits (measured, not guessed)
 
 - **Search coverage depends on your egress.** Without a Tor exit, DuckDuckGo and
-  Startpage answer with an anti-bot or proof-of-work challenge (which xread does
+  Startpage answer with an anti-bot or proof-of-work challenge (which musex does
   not bypass). Tavily, You.com, Nitter and Exa answer direct (subject to
   per-IP rate limits). SearXNG needs a local instance. Search legs are
   search-engine indexes, not a live firehose: very recent posts may be missing.
 - **`search-users` relies on fallback when FxEmbed returns 503.** FxEmbed's
-  `/2/search/users` currently answers HTTP 503; xread automatically falls back
+  `/2/search/users` currently answers HTTP 503; musex automatically falls back
   to Nitter user search (`f=users`), which returns matching accounts without
   follower counts (and falls back to exact-handle `profile` lookup if Nitter is
   temporarily rate-limited).
