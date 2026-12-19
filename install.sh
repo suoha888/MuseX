@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install xread as a skill directory for MiniMax Code / Muse.
+# Install MuseX as a skill directory for MiniMax Code / Muse.
 #
 # The skill root is <dataDir>/skills, and the default dataDir is ~/.minimax.
-# Only <root>/xread is ever created or removed; nothing else is touched.
+# Only <root>/MuseX is ever created or removed; nothing else is touched.
 set -eu
 
-NAME="xread"
+NAME="MuseX"
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DATA_DIR=${MINIMAX_DATA_DIR:-$HOME/.minimax}
 DEST_ROOT="$DATA_DIR/skills"
@@ -16,7 +16,7 @@ usage() {
 usage: ./install.sh [--copy] [--dir <skills-root>] [--uninstall]
 
   --copy        copy the repository instead of symlinking it
-  --dir DIR     install into DIR/xread (default: $DEST_ROOT)
+  --dir DIR     install into DIR/MuseX (default: $DEST_ROOT)
   --uninstall   remove the installed link/copy
   -h, --help    this text
 EOF
@@ -76,6 +76,10 @@ fi
 
 echo
 echo "Verify it loads (works from any working directory):"
-echo "  \"$DEST/bin/xread\" --version"
+echo "  \"$DEST/bin/musex\" --version"
 echo "  python3 \"$DEST/xread/__main__.py\" status"
-echo "Then start a NEW conversation and check /skills (TUI) or <available_skills> (chat) lists xread."
+echo "Then start a NEW conversation and check /skills (TUI) or <available_skills> (chat) lists MuseX."
+if [ -e "$DEST_ROOT/xread" ] || [ -L "$DEST_ROOT/xread" ]; then
+    echo
+    echo "Note: legacy skill path $DEST_ROOT/xread still exists. Remove it to avoid duplicate entries."
+fi

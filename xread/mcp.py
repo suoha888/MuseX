@@ -1,4 +1,4 @@
-"""A stdio MCP server so any MCP host can use xread as a tool.
+"""A stdio MCP server so any MCP host can use MuseX as a tool.
 
 It exposes the whole command surface, and routes every reply through the same
 safety layer as the CLI, so a host that pipes tool output straight into a model
@@ -519,7 +519,7 @@ def handle(request: Dict[str, Any]) -> Dict[str, Any]:
         return _ok(id_, {
             "protocolVersion": params.get("protocolVersion") or PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "xread", "version": __version__},
+            "serverInfo": {"name": "MuseX", "version": __version__},
         })
     if method in ("notifications/initialized", "notifications/cancelled"):
         return None

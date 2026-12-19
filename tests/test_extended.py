@@ -360,7 +360,7 @@ class TestMediaPlan(unittest.TestCase):
 class TestMcpProtocol(unittest.TestCase):
     def test_initialize_and_tools_list(self):
         init = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
-        self.assertEqual(init["result"]["serverInfo"]["name"], "xread")
+        self.assertEqual(init["result"]["serverInfo"]["name"], "MuseX")
         listed = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = {t["name"] for t in listed["result"]["tools"]}
         self.assertIn("xread_read", names)
@@ -769,11 +769,12 @@ class TestLauncherAndTorOff(unittest.TestCase):
         import sys
 
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for cmd in ([os.path.join(repo, "bin", "xread"), "--version"],
+        for cmd in ([os.path.join(repo, "bin", "musex"), "--version"],
+                    [os.path.join(repo, "bin", "xread"), "--version"],
                     [sys.executable, os.path.join(repo, "xread", "__main__.py"), "--version"]):
             proc = subprocess.run(cmd, cwd="/", capture_output=True, text=True, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("xread", proc.stdout)
+            self.assertIn("MuseX", proc.stdout)
 
     def test_tor_off_reports_not_configured(self):
         from xread.transport import tor_address

@@ -76,25 +76,26 @@ python3 -m xread watch "AI agents" --window 1h --count 20 --json
 ### In Muse / MiniMax Code (as a skill)
 
 ```bash
-./install.sh                                   # symlink into ~/.minimax/skills/xread
+./install.sh                                   # symlink into ~/.minimax/skills/MuseX
 ./install.sh --dir <project>/.minimax/skills   # or per-project
 ```
 
-Then start a new conversation: the skill is picked up from its `SKILL.md`.
-`/skills` in the TUI (or `<available_skills>` in a chat) confirms it loaded.
-From any working directory, invoke `~/.minimax/skills/xread/bin/xread <command>`
-(or `python3 ~/.minimax/skills/xread/xread/__main__.py <command>`).
+Then start a new conversation: the skill is picked up from its `SKILL.md` as **`MuseX`**.
+`/skills` in the TUI (or `<available_skills>` in a chat) confirms `MuseX` loaded.
+From any working directory, invoke `~/.minimax/skills/MuseX/bin/musex <command>`
+(or `~/.minimax/skills/MuseX/bin/xread <command>`, or `python3 ~/.minimax/skills/MuseX/xread/__main__.py <command>`).
 Details, including the older `~/workspace/custom-skills/` layout:
 [`docs/MUSE.md`](docs/MUSE.md).
 
 ### As an MCP server
 
 ```json
-{"mcpServers": {"xread": {"command": "python3", "args": ["-m", "xread.mcp"],
-                          "cwd": "/absolute/path/to/xread"}}}
+{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "xread.mcp"],
+                          "cwd": "/absolute/path/to/MuseX"}}}
 ```
 
 Sixteen tools, same code, same safety layer. `mcp.example.json` is that snippet.
+(For backwards compatibility, the internal Python module `xread`, env vars `XREAD_*`, and MCP tool prefixes `xread_*` keep their original names.)
 
 ### As a CLI
 

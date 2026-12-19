@@ -1,6 +1,6 @@
-# Using xread from Muse / MiniMax Code
+# Using MuseX from Muse / MiniMax Code
 
-xread is a normal **skill directory**: a folder with `SKILL.md` at its root plus
+MuseX is a normal **skill directory**: a folder with `SKILL.md` at its root plus
 the code it drives. Install it into the skill root of the app you use and it
 becomes callable in the chat — no build step, no dependency install (Python 3.8+
 standard library only).
@@ -19,26 +19,26 @@ MiniMax Code / Muse loads skills from the following user and workspace roots:
 
 If your Muse build uses the older `~/workspace/custom-skills/` convention, the
 same folder works there unchanged: copy or symlink the repository to
-`~/workspace/custom-skills/xread`. The requirement is only "a directory holding
+`~/workspace/custom-skills/MuseX`. The requirement is only "a directory holding
 `SKILL.md` plus its files".
 
 ## Install
 
 ```bash
 # from the repository root
-./install.sh                 # symlink into ~/.minimax/skills/xread
+./install.sh                 # symlink into ~/.minimax/skills/MuseX
 ./install.sh --copy          # copy instead of symlinking
 ./install.sh --dir ~/projects/my-repo/.minimax/skills   # into a workspace
 ./install.sh --uninstall     # remove the link (never touches your files)
 ```
 
-The script only creates or removes `<dir>/xread`; it does not edit any app
+The script only creates or removes `<dir>/MuseX`; it does not edit any app
 configuration, and it refuses to overwrite a directory it did not create.
 
 Manual equivalent:
 
 ```bash
-ln -s "/path/to/xread" ~/.minimax/skills/xread
+ln -s "/path/to/MuseX" ~/.minimax/skills/MuseX
 ```
 
 Symlinking is the better default: `git pull` in the repository updates the
@@ -53,14 +53,14 @@ Once installed, a new conversation can use it. Either ask in plain language
 > X 上大家最近在说 Tesla robotaxi 什么？
 > 微博现在什么热搜，顺便去 X 上搜一下第一条
 
-…or call it explicitly and deterministically from **any working directory** (recommended: use `bin/xread`, which automatically manages a lightweight local keep-alive/cache worker at `~/.xread/daemon.sock` — zero setup, exits after 10 min idle, falls back to in-process if unavailable):
+…or call it explicitly and deterministically from **any working directory** (recommended: use `bin/musex` or `bin/xread`, which automatically manages a lightweight local keep-alive/cache worker at `~/.xread/daemon.sock` — zero setup, exits after 10 min idle, falls back to in-process if unavailable):
 
 ```bash
-~/.minimax/skills/xread/bin/xread read https://x.com/jack/status/20
+~/.minimax/skills/MuseX/bin/musex read https://x.com/jack/status/20
 # or without the auto-daemon:
-XREAD_NO_DAEMON=1 ~/.minimax/skills/xread/bin/xread read https://x.com/jack/status/20
+XREAD_NO_DAEMON=1 ~/.minimax/skills/MuseX/bin/musex read https://x.com/jack/status/20
 # or direct module invocation:
-python3 ~/.minimax/skills/xread/xread/__main__.py read https://x.com/jack/status/20
+python3 ~/.minimax/skills/MuseX/xread/__main__.py read https://x.com/jack/status/20
 ```
 
 (From inside the repository directory itself, `python3 -m xread …` also works.)
@@ -68,22 +68,22 @@ Inside a conversation the model runs that same command; the SKILL.md routing
 table tells it which subcommand answers which question.
 
 **Check that it loaded:** run `/skills` in the MiniMax Code TUI (or look at the
-`<available_skills>` block in a fresh conversation) and confirm `xread` is
+`<available_skills>` block in a fresh conversation) and confirm `MuseX` is
 listed. A skill that is merely present on disk is not the same as a skill that
 is loaded into the turn.
 
 ## The second entry point: MCP
 
-If you would rather expose xread as tools than as a skill, run it as an MCP
+If you would rather expose MuseX as tools than as a skill, run it as an MCP
 server. Same code, same safety layer:
 
 ```json
 {
   "mcpServers": {
-    "xread": {
+    "MuseX": {
       "command": "python3",
       "args": ["-m", "xread.mcp"],
-      "cwd": "/absolute/path/to/xread"
+      "cwd": "/absolute/path/to/MuseX"
     }
   }
 }

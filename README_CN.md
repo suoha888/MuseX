@@ -60,22 +60,23 @@ python3 -m xread watch "AI agents" --window 1h --count 20 --json
 ### 在 Muse / MiniMax Code 中作为 Skill 安装
 
 ```bash
-./install.sh                                   # 软链安装到 ~/.minimax/skills/xread
+./install.sh                                   # 软链安装到 ~/.minimax/skills/MuseX
 ./install.sh --dir <project>/.minimax/skills   # 或按项目单独安装
 ```
 
-安装后新开对话即可通过 `SKILL.md` 自动加载。在 TUI 中输入 `/skills`（或查看对话中的 `<available_skills>`）可确认已生效。
-在任意工作目录下均可通过 `~/.minimax/skills/xread/bin/xread <command>` 调用（或 `python3 ~/.minimax/skills/xread/xread/__main__.py <command>`）。
+安装后新开对话即可通过 `SKILL.md` 自动加载，技能名称为 **`MuseX`**。在 TUI 中输入 `/skills`（或查看对话中的 `<available_skills>`）可确认 `MuseX` 已生效。
+在任意工作目录下均可通过 `~/.minimax/skills/MuseX/bin/musex <command>` 调用（兼容 `bin/xread` 或 `python3 ~/.minimax/skills/MuseX/xread/__main__.py <command>`）。
 更多安装细节（含旧版 `~/workspace/custom-skills/` 目录结构）见 [`docs/MUSE.md`](docs/MUSE.md)。
 
 ### 作为 MCP Server 使用
 
 ```json
-{"mcpServers": {"xread": {"command": "python3", "args": ["-m", "xread.mcp"],
-                          "cwd": "/absolute/path/to/xread"}}}
+{"mcpServers": {"MuseX": {"command": "python3", "args": ["-m", "xread.mcp"],
+                          "cwd": "/absolute/path/to/MuseX"}}}
 ```
 
 内置 16 个 MCP 工具，与 CLI 共享同一套核心逻辑与安全隔离层，配置模板见 `mcp.example.json`。
+（为保证已有脚本兼容性，底层 Python 模块名 `xread`、环境变量 `XREAD_*` 及 MCP 工具前缀 `xread_*` 维持不变。）
 
 ### 作为独立 CLI 使用
 

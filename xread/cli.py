@@ -837,11 +837,11 @@ def _global_flags(parser: argparse.ArgumentParser):
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="xread",
+        prog="MuseX",
         description="Read-only X (Twitter) access for AI agents. "
                     "No API key, no account, no cookies, no quota.",
     )
-    p.add_argument("--version", action="version", version=f"xread {__version__}")
+    p.add_argument("--version", action="version", version=f"MuseX {__version__}")
     _global_flags(p)
 
     common = argparse.ArgumentParser(add_help=False)

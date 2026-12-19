@@ -1,4 +1,4 @@
-"""xread — read-only X (Twitter) access for AI agents.
+"""MuseX — read-only X (Twitter) access for AI agents.
 
 Login-free and quota-free by default.  Every capability is built on several
 independent public sources with field-level merging, so one source going dark

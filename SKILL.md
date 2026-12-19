@@ -1,14 +1,14 @@
 ---
-name: xread
+name: MuseX
 description: Read X (Twitter) without an API key, an account, cookies or any paid quota — and, when a Grok credential is configured, ask Grok about X and fetch the posts it cites. Read a post in full (including X Articles and long notes), rebuild long threads, page through a reply section, scrape an account timeline, search X by keyword across seven independent sources, track trends and Chinese hot lists, watch keyword velocity, list followers, download media. Use when the user shares an x.com link, asks what people on X are saying about a topic, wants a post's replies, an account's recent posts, what is trending, or what Grok says about X. Never fetches x.com directly for post text.
 ---
 
-# xread — read-only X, with an optional Grok channel
+# MuseX — read-only X, with an optional Grok channel
 
 Entry point:
-- From any working directory (recommended when loaded as a Muse skill — **always prefer `bin/xread`**):
-  `~/.minimax/skills/xread/bin/xread <command>`
-  (`bin/xread` automatically accelerates repeated calls via a zero-config local Unix-socket worker that keeps the L1 RAM cache and TLS keep-alive pool warm and exits cleanly after 10 min idle; no MCP setup needed.)
+- From any working directory (recommended when loaded as a Muse skill — **always prefer `bin/musex` or `bin/xread`**):
+  `~/.minimax/skills/MuseX/bin/musex <command>`
+  (`bin/musex` / `bin/xread` automatically accelerates repeated calls via a zero-config local Unix-socket worker that keeps the L1 RAM cache and TLS keep-alive pool warm and exits cleanly after 10 min idle; no MCP setup needed.)
 - Fallback / from the repository root: `python3 -m xread <command>` or `python3 <skill-dir>/xread/__main__.py <command>`
 
 No login, no API key, no paid quota for the read path; each command sits on
@@ -21,10 +21,10 @@ cookie. **Never ask the user for a password, a token value in chat, or to log in
 on their behalf** — tell them the variable name and let them export it
 themselves. See `docs/GROK.md`.
 
-## Install (already done if `xread` is in your skill list)
+## Install (already done if `MuseX` is in your skill list)
 
 ```bash
-./install.sh                                   # ~/.minimax/skills/xread
+./install.sh                                   # ~/.minimax/skills/MuseX
 ./install.sh --dir <project>/.minimax/skills   # per project
 python3 -m xread status                        # channel health matrix
 ```
@@ -36,8 +36,8 @@ DuckDuckGo and Startpage to be challenged.
 ## Commands
 
 ```bash
-# Replace `xread` below with `~/.minimax/skills/xread/bin/xread` (from any directory)
-# or `python3 -m xread` (from the xread repo root).
+# Replace `xread` below with `~/.minimax/skills/MuseX/bin/musex` (from any directory)
+# or `python3 -m xread` (from the MuseX repo root).
 xread read <链接或id> [--fast]         # full post (Article / note reconstructed; --fast = first responder)
 xread thread <链接或id>                # the author's self-reply thread + start path
 xread replies <链接或id> --count 50    # reply section (real paging; count is a floor)
@@ -89,7 +89,7 @@ Global switches: `--json`; `--budget 秒`; `--no-leg NAME` / `--no-source NAME`;
    up" → `watch` (first run only ever answers `new`).
 4. Profile / followers / following / search-users → `profile`, `followers`,
    `following`, `search-users`. When FxEmbed returns 503 on `search-users`,
-   xread falls back to Nitter (`f=users`) and exact-handle lookup; note that
+   MuseX falls back to Nitter (`f=users`) and exact-handle lookup; note that
    Nitter user cards omit follower counts (call `profile` for full stats).
 5. "What does Grok say / what does Grok see on X" → `grok`, with `--posts` so the
    cited posts come back as real posts. If it answers `no_credentials`, relay the
